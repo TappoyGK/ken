@@ -54,11 +54,6 @@ struct WsLayout {
 pub struct Workspace {
     layout: WsLayout,
     gen_id: u32,
-    validated_insts_ptr: usize,
-    validated_insts_len: usize,
-    validated_ranges_ptr: usize,
-    validated_ranges_len: usize,
-    validated_capture_count: u16,
 }
 
 impl Workspace {
@@ -107,15 +102,7 @@ impl Workspace {
         unsafe {
             let base = buf.as_mut_ptr();
             let ws_ptr = base.cast::<Workspace>();
-            ws_ptr.write(Workspace {
-                layout,
-                gen_id: 0,
-                validated_insts_ptr: prog.insts.as_ptr() as usize,
-                validated_insts_len: prog.insts.len(),
-                validated_ranges_ptr: prog.ranges.as_ptr() as usize,
-                validated_ranges_len: prog.ranges.len(),
-                validated_capture_count: prog.capture_count,
-            });
+            ws_ptr.write(Workspace { layout, gen_id: 0 });
             let visited = core::slice::from_raw_parts_mut(
                 base.add(layout.visited_off).cast::<u32>(),
                 layout.inst_count,
@@ -154,15 +141,7 @@ impl Workspace {
         unsafe {
             let base = buf.as_ptr();
             let ws_ptr = base.cast::<Workspace>();
-            ws_ptr.write(Workspace {
-                layout,
-                gen_id: 0,
-                validated_insts_ptr: prog.insts.as_ptr() as usize,
-                validated_insts_len: prog.insts.len(),
-                validated_ranges_ptr: prog.ranges.as_ptr() as usize,
-                validated_ranges_len: prog.ranges.len(),
-                validated_capture_count: prog.capture_count,
-            });
+            ws_ptr.write(Workspace { layout, gen_id: 0 });
             let visited = core::slice::from_raw_parts_mut(
                 base.add(layout.visited_off).cast::<u32>(),
                 layout.inst_count,
@@ -367,14 +346,13 @@ pub(crate) fn exec_search(
     budget: &mut Budget,
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError> {
-    // 初期化時と異なる Program が渡された場合は不変条件を検証する（不正 Program でのパニック防止）
-    let same_prog = prog.insts.as_ptr() as usize == ws.validated_insts_ptr
-        && prog.insts.len() == ws.validated_insts_len
-        && prog.ranges.as_ptr() as usize == ws.validated_ranges_ptr
-        && prog.ranges.len() == ws.validated_ranges_len
-        && prog.capture_count == ws.validated_capture_count;
-    if !same_prog {
-        validate_program(prog)?;
+    if prog.insts.is_empty() || prog.capture_count == 0 {
+        return Err(KenError::new(
+            ErrorKind::InvalidArgument,
+            "prog.invariants",
+            None,
+            "invalid empty program or zero capture_count",
+        ));
     }
 
     let layout = ws.layout;
@@ -535,17 +513,27 @@ pub(crate) fn exec_search(
                 KEN_OP_CLASS => {
                     let start = inst.arg as usize;
                     let len = inst.aux as usize;
-                    let in_set = class_contains(&prog.ranges[start..start + len], cp);
+                    let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
+                    if len == 0
+                        || end > prog.ranges.len()
+                        || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
+                    {
+                        return Err(invalid_prog_err());
+                    }
+                    let in_set = class_contains(&prog.ranges[start..end], cp);
                     if inst.flags == KEN_CLASS_NEGATED {
                         !in_set
                     } else {
                         in_set
                     }
                 }
-                _ => false,
+                _ => return Err(invalid_prog_err()),
             };
 
             if char_ok {
+                if pc + 1 >= prog.insts.len() {
+                    return Err(invalid_prog_err());
+                }
                 work_slots[..slot_count].copy_from_slice(t_slots);
                 add_epsilon_closure(
                     prog,
@@ -634,6 +622,16 @@ fn class_contains(ranges: &[KenRange], cp: u32) -> bool {
     false
 }
 
+#[inline]
+const fn invalid_prog_err() -> KenError {
+    KenError::new(
+        ErrorKind::InvalidArgument,
+        "prog.invariants",
+        None,
+        "invalid program instruction or operand",
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_epsilon_closure(
     prog: ProgramRef<'_>,
@@ -651,6 +649,8 @@ fn add_epsilon_closure(
     work_slots: &mut [usize],
     eps_stack: &mut [EpsEntry],
 ) -> Result<(), KenError> {
+    let inst_count = prog.insts.len();
+    let max_prog_slot = u32::from(prog.capture_count) * 2;
     let mut sp = 0usize;
     eps_stack[sp] = EpsEntry {
         kind: EPS_VISIT,
@@ -670,6 +670,9 @@ fn add_epsilon_closure(
         }
 
         let pc = entry.pc as usize;
+        if pc >= inst_count {
+            return Err(invalid_prog_err());
+        }
         if visited[pc] == gen_id {
             continue;
         }
@@ -679,6 +682,9 @@ fn add_epsilon_closure(
         match inst.op {
             KEN_OP_JUMP => {
                 budget.consume(1)?;
+                if (inst.arg as usize) >= inst_count {
+                    return Err(invalid_prog_err());
+                }
                 eps_stack[sp] = EpsEntry {
                     kind: EPS_VISIT,
                     _pad: 0,
@@ -690,6 +696,12 @@ fn add_epsilon_closure(
             }
             KEN_OP_SPLIT => {
                 budget.consume(1)?;
+                if pc + 1 >= inst_count
+                    || (inst.arg as usize) >= inst_count
+                    || (inst.flags != 0 && inst.flags != KEN_SPLIT_ALT_FIRST)
+                {
+                    return Err(invalid_prog_err());
+                }
                 let next_pc = (pc + 1) as u32;
                 let (high, low) = if inst.flags == KEN_SPLIT_ALT_FIRST {
                     (inst.arg, next_pc)
@@ -716,6 +728,9 @@ fn add_epsilon_closure(
             }
             KEN_OP_SAVE => {
                 budget.consume(1)?;
+                if pc + 1 >= inst_count || u32::from(inst.aux) >= max_prog_slot {
+                    return Err(invalid_prog_err());
+                }
                 let slot = inst.aux as usize;
                 if slot < slot_count {
                     let prev_val = work_slots[slot];
@@ -740,10 +755,13 @@ fn add_epsilon_closure(
             }
             KEN_OP_ASSERT => {
                 budget.consume(1)?;
+                if pc + 1 >= inst_count {
+                    return Err(invalid_prog_err());
+                }
                 let ok = match inst.flags {
                     KEN_ASSERT_START => pos == 0,
                     KEN_ASSERT_END => pos == input_len,
-                    _ => false,
+                    _ => return Err(invalid_prog_err()),
                 };
                 if ok {
                     eps_stack[sp] = EpsEntry {
@@ -757,6 +775,20 @@ fn add_epsilon_closure(
                 }
             }
             KEN_OP_CHAR | KEN_OP_ANY | KEN_OP_CLASS | KEN_OP_MATCH => {
+                if inst.op != KEN_OP_MATCH && pc + 1 >= inst_count {
+                    return Err(invalid_prog_err());
+                }
+                if inst.op == KEN_OP_CLASS {
+                    let start = inst.arg as usize;
+                    let len = inst.aux as usize;
+                    let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
+                    if len == 0
+                        || end > prog.ranges.len()
+                        || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
+                    {
+                        return Err(invalid_prog_err());
+                    }
+                }
                 if want_captures {
                     budget.consume(slot_count as u64)?;
                 }
@@ -766,7 +798,7 @@ fn add_epsilon_closure(
                 dst.copy_from_slice(&work_slots[..slot_count]);
                 *list_len = idx + 1;
             }
-            _ => {}
+            _ => return Err(invalid_prog_err()),
         }
     }
 

@@ -1,2 +1,3 @@
 /target/
+/ffi/target/
 __pycache__/

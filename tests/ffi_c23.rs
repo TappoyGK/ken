@@ -139,24 +139,40 @@ int main(void) {
     assert(strcmp(err.rule_id, "utf8.only") == 0);
     assert(err.has_offset && err.byte_offset == 0);
 
-    /* 4. 不正な KenProgram を検索関数へ渡してもパニックせず INVALID_ARGUMENT を返す */
-    static const KenInst bad_insts[] = {
-        { KEN_OP_JUMP,  0, 0, 1000 },
+    /* 4. 不正な KenProgram および初期化後の書き換えでもパニックせず INVALID_ARGUMENT を返す */
+    KenInst mut_insts[2] = {
+        { KEN_OP_CLASS, KEN_CLASS_POSITIVE, 1, 0 },
         { KEN_OP_MATCH, 0, 0, 0 },
     };
-    static const KenProgram bad_prog = {
-        .insts            = bad_insts,
+    KenRange mut_rg[1] = { { 'a', 'a' } };
+    KenProgram mut_prog = {
+        .insts            = mut_insts,
         .inst_count       = 2,
-        .ranges           = nullptr,
-        .range_count      = 0,
+        .ranges           = mut_rg,
+        .range_count      = 1,
         .group_names      = nullptr,
         .group_name_count = 0,
         .name_bytes       = nullptr,
         .name_bytes_len   = 0,
         .capture_count    = 1,
     };
+    size_t mws_size = ken_workspace_size(&mut_prog, false);
+    void *mws_buf = nullptr;
+    assert(posix_memalign(&mws_buf, ws_align < sizeof(void *) ? sizeof(void *) : ws_align, mws_size) == 0);
+    KenWorkspace *mws = nullptr;
+    assert(ken_workspace_init(&mut_prog, false, mws_buf, mws_size, &mws, &err) == KEN_STATUS_MATCH);
+
+    KenUtf8 a_u = ken_utf8_from_valid_unchecked((const uint8_t *)"a", 1);
     KenBudget bbudget = { .remaining = 1000 };
-    assert(ken_is_match(&bad_prog, cws, line_u, &bbudget, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    mut_insts[0].aux = 50; /* range_len を範囲外へ書き換え */
+    assert(ken_program_validate(&mut_prog, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_is_match(&mut_prog, mws, a_u, &bbudget, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    mut_insts[0].op = KEN_OP_JUMP;
+    mut_insts[0].aux = 0;
+    mut_insts[0].arg = 1000; /* 範囲外 JUMP へ書き換え */
+    assert(ken_is_match(&mut_prog, mws, a_u, &bbudget, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    free(mws_buf);
 
     /* 5. ken_cursor_next で cap_len < capture_count は INVALID_ARGUMENT を返す */
     const char *cap_pat = "(a+)(b)?";
@@ -208,18 +224,16 @@ int main(void) {
 #[test]
 fn c23_ffi_link_and_run() {
     let root = repo_root();
-    // 純粋 no_std の staticlib (libken.a) を生成してリンク検証する
+    let ffi_manifest = root.join("ffi/Cargo.toml");
+    // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ffi/ から生成してリンク検証する
     let status = Command::new("cargo")
         .arg("build")
-        .arg("--lib")
-        .arg("--no-default-features")
+        .arg("--manifest-path")
+        .arg(&ffi_manifest)
         .current_dir(&root)
         .status()
-        .expect("run cargo build --lib --no-default-features");
-    assert!(
-        status.success(),
-        "cargo build --lib --no-default-features failed"
-    );
+        .expect("run cargo build --manifest-path ffi/Cargo.toml");
+    assert!(status.success(), "cargo build for ken-ffi failed");
 
     let tmp_dir = std::env::temp_dir().join(format!("ken_c23_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -229,7 +243,7 @@ fn c23_ffi_link_and_run() {
     let bin_path = tmp_dir.join("test_ken");
     fs::write(&c_path, C23_TEST_SRC).expect("write C23 test source");
 
-    let lib_path = root.join("target/debug/libken.a");
+    let lib_path = root.join("ffi/target/debug/libken.a");
     let inc_path = root.join("include");
 
     let cc_status = Command::new("clang")
@@ -250,4 +264,43 @@ fn c23_ffi_link_and_run() {
     let run_status = Command::new(&bin_path).status().expect("run C23 binary");
     let _ = fs::remove_dir_all(&tmp_dir);
     assert!(run_status.success(), "C23 test binary failed");
+}
+
+#[test]
+fn external_bin_can_depend_with_no_default_features() {
+    let root = repo_root();
+    let tmp_dir = std::env::temp_dir().join(format!("ken_ext_dep_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(tmp_dir.join("src")).expect("create ext crate dir");
+
+    let cargo_toml = format!(
+        r#"[package]
+name = "ken_consumer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ken = {{ path = "{}", default-features = false }}
+"#,
+        root.display()
+    );
+    fs::write(tmp_dir.join("Cargo.toml"), cargo_toml).expect("write Cargo.toml");
+    fs::write(
+        tmp_dir.join("src/main.rs"),
+        r#"fn main() {
+    let mut b = ken::Budget::new(100);
+    let s = ken::validate_utf8(b"hello", &mut b).unwrap();
+    assert_eq!(s, "hello");
+}
+"#,
+    )
+    .expect("write main.rs");
+
+    let status = Command::new("cargo")
+        .arg("run")
+        .current_dir(&tmp_dir)
+        .status()
+        .expect("run external consumer crate");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    assert!(status.success(), "external bin build/run failed");
 }

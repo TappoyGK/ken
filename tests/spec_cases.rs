@@ -479,25 +479,12 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
 
 #[test]
 fn invalid_program_returns_invalid_argument_without_panic() {
-    let mut out_alloc = StdAlloc;
-    let mut scratch_alloc = StdAlloc;
-    let compiled = compile_into(
-        "abc",
-        CompileLimits::default(),
-        &mut Budget::new(10000),
-        &mut out_alloc,
-        &mut scratch_alloc,
-    )
-    .expect("compile abc");
-    let mut ws_buf = alloc_ws_buf(compiled.as_ref(), false);
-    let ws = Workspace::from_buf(compiled.as_ref(), false, &mut ws_buf).expect("ws init");
-
-    let bad_insts = [
+    let mut insts = vec![
         ken::KenInst {
-            op: ken::KEN_OP_JUMP,
-            flags: 0,
-            aux: 0,
-            arg: 1000,
+            op: ken::KEN_OP_CLASS,
+            flags: ken::KEN_CLASS_POSITIVE,
+            aux: 1,
+            arg: 0,
         },
         ken::KenInst {
             op: ken::KEN_OP_MATCH,
@@ -506,17 +493,46 @@ fn invalid_program_returns_invalid_argument_without_panic() {
             arg: 0,
         },
     ];
-    let bad_prog = ProgramRef {
-        insts: &bad_insts,
-        ranges: &[],
+    let ranges = [ken::KenRange {
+        lo: 'a' as u32,
+        hi: 'a' as u32,
+    }];
+    let valid_prog = ProgramRef {
+        insts: &insts,
+        ranges: &ranges,
         group_names: &[],
         name_bytes: &[],
         capture_count: 1,
     };
-    let err = is_match(bad_prog, ws, "abc", &mut Budget::new(1000))
-        .expect_err("must reject invalid program");
+    let mut ws_buf = alloc_ws_buf(valid_prog, false);
+    let ws = Workspace::from_buf(valid_prog, false, &mut ws_buf).expect("ws init");
+
+    // 初期化後に同じアドレス上の命令を書き換えてもパニックせず InvalidArgument を返す
+    insts[0].aux = 50;
+    let mutated_prog = ProgramRef {
+        insts: &insts,
+        ranges: &ranges,
+        group_names: &[],
+        name_bytes: &[],
+        capture_count: 1,
+    };
+    let err = is_match(mutated_prog, ws, "a", &mut Budget::new(1000))
+        .expect_err("must reject mutated CLASS range");
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
-    unsafe { compiled.destroy(&mut out_alloc) };
+
+    insts[0].op = ken::KEN_OP_JUMP;
+    insts[0].aux = 0;
+    insts[0].arg = 1000;
+    let mutated_jump = ProgramRef {
+        insts: &insts,
+        ranges: &ranges,
+        group_names: &[],
+        name_bytes: &[],
+        capture_count: 1,
+    };
+    let err = is_match(mutated_jump, ws, "a", &mut Budget::new(1000))
+        .expect_err("must reject mutated JUMP target");
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
 }
 
 #[test]

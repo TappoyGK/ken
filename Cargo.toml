@@ -7,14 +7,4 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [lib]
-crate-type = ["rlib", "staticlib"]
-
-[features]
-default = ["std"]
-std = []
-
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
+crate-type = ["rlib"]
