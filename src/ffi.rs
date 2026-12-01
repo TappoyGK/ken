@@ -719,19 +719,22 @@ pub unsafe extern "C" fn ken_cursor_next(
         return invalid_arg(out_err);
     }
     let cur = unsafe { &mut *cursor };
-    if cur.done {
-        return KenStatus::NoMatch;
-    }
     let pref = match unsafe { program_to_ref(cur.prog) } {
         Ok(p) => p,
         Err(e) => return write_error(out_err, e),
     };
+    if cap_len < usize::from(pref.capture_count) {
+        return invalid_arg(out_err);
+    }
+    if cur.done {
+        return KenStatus::NoMatch;
+    }
     let text = match unsafe { utf8_to_str(cur.input) } {
         Ok(s) => s,
         Err(e) => return write_error(out_err, e),
     };
     let caps_slice = unsafe { core::slice::from_raw_parts_mut(out_caps, cap_len) };
-    let want_captures = cap_len >= usize::from(pref.capture_count) && cap_len > 1;
+    let want_captures = usize::from(pref.capture_count) > 1;
     let res = exec_search(
         pref,
         unsafe { &mut *ws },

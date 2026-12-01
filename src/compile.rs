@@ -568,6 +568,14 @@ fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option
         b'+' => Ok((1, None)),
         b'?' => Ok((0, Some(1))),
         b'{' => {
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
             let min = parse_u32_digits(bytes, pos, q_pos)?;
             if *pos >= bytes.len() {
                 return Err(KenError::new(
@@ -603,7 +611,15 @@ fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option
                 return Ok((min, None));
             }
             let max = parse_u32_digits(bytes, pos, q_pos)?;
-            if *pos >= bytes.len() || bytes[*pos] != b'}' {
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
+            if bytes[*pos] != b'}' {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
                     "syntax.quantifier",

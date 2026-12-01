@@ -139,9 +139,68 @@ int main(void) {
     assert(strcmp(err.rule_id, "utf8.only") == 0);
     assert(err.has_offset && err.byte_offset == 0);
 
+    /* 4. 不正な KenProgram を検索関数へ渡してもパニックせず INVALID_ARGUMENT を返す */
+    static const KenInst bad_insts[] = {
+        { KEN_OP_JUMP,  0, 0, 1000 },
+        { KEN_OP_MATCH, 0, 0, 0 },
+    };
+    static const KenProgram bad_prog = {
+        .insts            = bad_insts,
+        .inst_count       = 2,
+        .ranges           = nullptr,
+        .range_count      = 0,
+        .group_names      = nullptr,
+        .group_name_count = 0,
+        .name_bytes       = nullptr,
+        .name_bytes_len   = 0,
+        .capture_count    = 1,
+    };
+    KenBudget bbudget = { .remaining = 1000 };
+    assert(ken_is_match(&bad_prog, cws, line_u, &bbudget, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    /* 5. ken_cursor_next で cap_len < capture_count は INVALID_ARGUMENT を返す */
+    const char *cap_pat = "(a+)(b)?";
+    KenUtf8 cap_pat_u = ken_utf8_from_valid_unchecked((const uint8_t *)cap_pat, strlen(cap_pat));
+    KenCompiledProgram cap_compiled = {0};
+    KenBudget cp_budget = { .remaining = 100000 };
+    assert(ken_compile(
+        cap_pat_u,
+        ken_compile_limits_default(),
+        &cp_budget,
+        &out_alloc,
+        &scratch_alloc,
+        &cap_compiled,
+        &err
+    ) == KEN_STATUS_MATCH);
+    assert(cap_compiled.program.capture_count == 3);
+
+    size_t iws_size = ken_workspace_size(&cap_compiled.program, true);
+    void *iws_buf = nullptr;
+    assert(posix_memalign(&iws_buf, ws_align < sizeof(void *) ? sizeof(void *) : ws_align, iws_size) == 0);
+    KenWorkspace *iws = nullptr;
+    assert(ken_workspace_init(&cap_compiled.program, true, iws_buf, iws_size, &iws, &err) == KEN_STATUS_MATCH);
+
+    const char *iter_in = "ab ab";
+    KenUtf8 iter_u = ken_utf8_from_valid_unchecked((const uint8_t *)iter_in, strlen(iter_in));
+    KenCursor cursor = {0};
+    ken_cursor_init(&cursor, &cap_compiled.program, iter_u);
+    KenCapture small_caps[1] = {0};
+    KenBudget ibudget = { .remaining = 100000 };
+    assert(ken_cursor_next(&cursor, iws, &ibudget, small_caps, 1, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    KenCapture full_caps[3] = {0};
+    assert(ken_cursor_next(&cursor, iws, &ibudget, full_caps, 3, &err) == KEN_STATUS_MATCH);
+    assert(full_caps[0].span.begin == 0 && full_caps[0].span.end == 2);
+    assert(ken_cursor_next(&cursor, iws, &ibudget, full_caps, 3, &err) == KEN_STATUS_MATCH);
+    assert(full_caps[0].span.begin == 3 && full_caps[0].span.end == 5);
+    assert(ken_cursor_next(&cursor, iws, &ibudget, full_caps, 3, &err) == KEN_STATUS_NO_MATCH);
+
+    free(iws_buf);
+    ken_compiled_program_destroy(&cap_compiled, &out_alloc);
+
     free(cws_buf);
     ken_compiled_program_destroy(&compiled, &out_alloc);
-    assert(out_cnt.dealloc_calls == 1);
+    assert(out_cnt.dealloc_calls == 2);
     return 0;
 }
 "#;
@@ -149,14 +208,18 @@ int main(void) {
 #[test]
 fn c23_ffi_link_and_run() {
     let root = repo_root();
-    // staticlib (libken.a) を確実に生成する
+    // 純粋 no_std の staticlib (libken.a) を生成してリンク検証する
     let status = Command::new("cargo")
         .arg("build")
         .arg("--lib")
+        .arg("--no-default-features")
         .current_dir(&root)
         .status()
-        .expect("run cargo build --lib");
-    assert!(status.success(), "cargo build --lib failed");
+        .expect("run cargo build --lib --no-default-features");
+    assert!(
+        status.success(),
+        "cargo build --lib --no-default-features failed"
+    );
 
     let tmp_dir = std::env::temp_dir().join(format!("ken_c23_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);

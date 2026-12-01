@@ -408,7 +408,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
     let input_bytes = case.input.as_deref().expect("input bytes");
     let input_str = std::str::from_utf8(input_bytes).expect("valid utf8 input");
 
-    let with_caps = row.op == "captures";
+    let with_caps = row.op == "captures" || (row.op == "iter" && prog.capture_count > 1);
     let mut ws_buf = alloc_ws_buf(prog, with_caps);
     let ws = Workspace::from_buf(prog, with_caps, &mut ws_buf).expect("ws init");
 
@@ -449,7 +449,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
         }
         "iter" => {
             let mut cursor = Cursor::new(prog, input_str);
-            let mut caps = [Capture::none(); 1];
+            let mut caps = vec![Capture::none(); usize::from(prog.capture_count)];
             let mut spans = Vec::new();
             loop {
                 match cursor.next(ws, &mut budget, &mut caps) {
@@ -475,4 +475,90 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
     }
 
     unsafe { compiled.destroy(&mut out_alloc) };
+}
+
+#[test]
+fn invalid_program_returns_invalid_argument_without_panic() {
+    let mut out_alloc = StdAlloc;
+    let mut scratch_alloc = StdAlloc;
+    let compiled = compile_into(
+        "abc",
+        CompileLimits::default(),
+        &mut Budget::new(10000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect("compile abc");
+    let mut ws_buf = alloc_ws_buf(compiled.as_ref(), false);
+    let ws = Workspace::from_buf(compiled.as_ref(), false, &mut ws_buf).expect("ws init");
+
+    let bad_insts = [
+        ken::KenInst {
+            op: ken::KEN_OP_JUMP,
+            flags: 0,
+            aux: 0,
+            arg: 1000,
+        },
+        ken::KenInst {
+            op: ken::KEN_OP_MATCH,
+            flags: 0,
+            aux: 0,
+            arg: 0,
+        },
+    ];
+    let bad_prog = ProgramRef {
+        insts: &bad_insts,
+        ranges: &[],
+        group_names: &[],
+        name_bytes: &[],
+        capture_count: 1,
+    };
+    let err = is_match(bad_prog, ws, "abc", &mut Budget::new(1000))
+        .expect_err("must reject invalid program");
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    unsafe { compiled.destroy(&mut out_alloc) };
+}
+
+#[test]
+fn cursor_next_rejects_short_capture_slice() {
+    let mut out_alloc = StdAlloc;
+    let mut scratch_alloc = StdAlloc;
+    let compiled = compile_into(
+        "(a+)(b)?",
+        CompileLimits::default(),
+        &mut Budget::new(10000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect("compile");
+    let prog = compiled.as_ref();
+    let mut ws_buf = alloc_ws_buf(prog, true);
+    let ws = Workspace::from_buf(prog, true, &mut ws_buf).expect("ws init");
+    let mut cursor = Cursor::new(prog, "ab ab");
+    let mut small = [Capture::none(); 1];
+    let err = cursor
+        .next(ws, &mut Budget::new(10000), &mut small)
+        .expect_err("must reject cap_len < capture_count");
+    assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(err.rule_id, "capi.validation");
+    unsafe { compiled.destroy(&mut out_alloc) };
+}
+
+#[test]
+fn unclosed_quantifier_brace_always_uses_unmatched_delim_rule() {
+    let mut out_alloc = StdAlloc;
+    let mut scratch_alloc = StdAlloc;
+    for pat in ["a{", "a{1", "a{1,", "a{1,2"] {
+        let err = compile_into(
+            pat,
+            CompileLimits::default(),
+            &mut Budget::new(10000),
+            &mut out_alloc,
+            &mut scratch_alloc,
+        )
+        .expect_err("must fail");
+        assert_eq!(err.kind, ErrorKind::SyntaxError, "pat={pat}");
+        assert_eq!(err.rule_id, "syntax.unmatched-delim", "pat={pat}");
+        assert_eq!(err.byte_offset, Some(1), "pat={pat}");
+    }
 }

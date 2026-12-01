@@ -54,6 +54,11 @@ struct WsLayout {
 pub struct Workspace {
     layout: WsLayout,
     gen_id: u32,
+    validated_insts_ptr: usize,
+    validated_insts_len: usize,
+    validated_ranges_ptr: usize,
+    validated_ranges_len: usize,
+    validated_capture_count: u16,
 }
 
 impl Workspace {
@@ -102,7 +107,15 @@ impl Workspace {
         unsafe {
             let base = buf.as_mut_ptr();
             let ws_ptr = base.cast::<Workspace>();
-            ws_ptr.write(Workspace { layout, gen_id: 0 });
+            ws_ptr.write(Workspace {
+                layout,
+                gen_id: 0,
+                validated_insts_ptr: prog.insts.as_ptr() as usize,
+                validated_insts_len: prog.insts.len(),
+                validated_ranges_ptr: prog.ranges.as_ptr() as usize,
+                validated_ranges_len: prog.ranges.len(),
+                validated_capture_count: prog.capture_count,
+            });
             let visited = core::slice::from_raw_parts_mut(
                 base.add(layout.visited_off).cast::<u32>(),
                 layout.inst_count,
@@ -141,7 +154,15 @@ impl Workspace {
         unsafe {
             let base = buf.as_ptr();
             let ws_ptr = base.cast::<Workspace>();
-            ws_ptr.write(Workspace { layout, gen_id: 0 });
+            ws_ptr.write(Workspace {
+                layout,
+                gen_id: 0,
+                validated_insts_ptr: prog.insts.as_ptr() as usize,
+                validated_insts_len: prog.insts.len(),
+                validated_ranges_ptr: prog.ranges.as_ptr() as usize,
+                validated_ranges_len: prog.ranges.len(),
+                validated_capture_count: prog.capture_count,
+            });
             let visited = core::slice::from_raw_parts_mut(
                 base.add(layout.visited_off).cast::<u32>(),
                 layout.inst_count,
@@ -293,13 +314,7 @@ impl<'a> Cursor<'a> {
         budget: &mut Budget,
         out_caps: &mut [Capture],
     ) -> Result<bool, KenError> {
-        if self.done {
-            return Ok(false);
-        }
-        let need_caps = usize::from(self.prog.capture_count) > 1 && out_caps.len() > 1;
-        if out_caps.is_empty()
-            || (need_caps && out_caps.len() < usize::from(self.prog.capture_count))
-        {
+        if out_caps.len() < usize::from(self.prog.capture_count) {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
                 "capi.validation",
@@ -307,9 +322,11 @@ impl<'a> Cursor<'a> {
                 "capture output slice too small",
             ));
         }
+        if self.done {
+            return Ok(false);
+        }
 
-        let want_captures =
-            out_caps.len() >= usize::from(self.prog.capture_count) && ws.layout.with_captures;
+        let want_captures = usize::from(self.prog.capture_count) > 1;
         let matched = exec_search(
             self.prog,
             ws,
@@ -350,6 +367,16 @@ pub(crate) fn exec_search(
     budget: &mut Budget,
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError> {
+    // 初期化時と異なる Program が渡された場合は不変条件を検証する（不正 Program でのパニック防止）
+    let same_prog = prog.insts.as_ptr() as usize == ws.validated_insts_ptr
+        && prog.insts.len() == ws.validated_insts_len
+        && prog.ranges.as_ptr() as usize == ws.validated_ranges_ptr
+        && prog.ranges.len() == ws.validated_ranges_len
+        && prog.capture_count == ws.validated_capture_count;
+    if !same_prog {
+        validate_program(prog)?;
+    }
+
     let layout = ws.layout;
     if prog.insts.len() > layout.inst_count {
         return Err(KenError::new(

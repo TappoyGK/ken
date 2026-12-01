@@ -2,6 +2,26 @@
 //!
 //! 仕様の正本は `docs/spec.md`、`docs/program-format.md`、`docs/api.md` を参照する。
 
+#![no_std]
+
+#[cfg(feature = "std")]
+extern crate std;
+
+#[cfg(not(feature = "std"))]
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+    unsafe extern "C" {
+        fn abort() -> !;
+    }
+    // SAFETY: `no_std` の `staticlib` ビルド時に万一パニックへ到達した場合は
+    // 診断を標準エラーへ出力せず即座にプロセスを終了する（`[error.diagnostics]`）。
+    unsafe { abort() }
+}
+
+#[cfg(not(feature = "std"))]
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {}
+
 mod alloc_util;
 mod compile;
 pub mod ffi;
