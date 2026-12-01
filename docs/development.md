@@ -1,0 +1,38 @@
+# ソースの開発規約
+
+正規表現エンジン（Rust クレート）、C23 FFI、テストの規約を定める。仕様文書の書き方は [仕様の執筆・レビュー基準](spec-writing.md)、PR の作成・レビューは [PR の作業手順](pr.md) に従う。
+
+Suz / Rin / Ken 共通の原則（命名・責務分離、コメントと rustdoc、ターミナル出力と診断、単体テストの配置規約、検証方針、整形・リントの方針）は [TappoyGK/suzrin の共通規約](https://github.com/TappoyGK/suzrin/blob/main/docs/development-common.md) を正本とする。以下は Ken 固有の配置・制約・検証コマンドを定める。
+
+## 配置・命名（Ken 固有）
+
+| 場所 | 置くもの |
+|---|---|
+| `ken/src/` | パターンコンパイラ・NFA 検索器・C23 FFI 実装と、内部を直接検証する単体テスト |
+| `ken/include/` | C23 FFI 公開ヘッダー（`ken.h`） |
+| `ken/tests/` | 公開 API・仕様例集・予算・ゼロ確保・C23 FFI リンクなどの統合テスト |
+| `docs/spec-cases/` | 読んで理解でき、継続して挙動を検証する Ken の仕様例 |
+
+C23 FFI の外部シンボルには `ken_`（型は `Ken`、定数・列挙子は `KEN_`）を付ける。その他の命名・責務分離は [共通規約](https://github.com/TappoyGK/suzrin/blob/main/docs/development-common.md#命名責務) に従う。
+
+## メモリ管理・ゼロ確保・決定性
+
+- パターンコンパイラ・NFA 検索器・C23 FFI は `no_std`（`core` のみ）・外部クレート依存ゼロで完結させ、暗黙のシステムヒープ確保を行わない。
+- 構文解析・コンパイル・検索の深さ依存パスはネイティブスタックに依存させず、反復処理または明示スタックで実装する。
+- 一致結果・キャプチャ・エラー規則 ID・予算消費は Debug / Release およびプラットフォーム間で一致させる。
+
+## コメント・診断・テスト配置
+
+コメント・rustdoc、ターミナル出力と診断、単体テストの配置規約は [共通規約](https://github.com/TappoyGK/suzrin/blob/main/docs/development-common.md#コメントとrustdoc) に従う。なお、共通規約にある独立した「環境層」（ホスト連携は Rust API / C23 FFI で担う）および「関連診断」の仕組みは Ken には設けていない。
+
+## 整形・リント・確認
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
+cargo test --workspace --locked
+git diff --check
+```
+
+作業中は変更に関係するテストで確認する。
