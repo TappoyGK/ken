@@ -8,9 +8,9 @@ Suz / Rin / Ken 共通の原則（命名・責務分離、コメントと rustdo
 
 | 場所 | 置くもの |
 |---|---|
-| `ken/src/` | パターンコンパイラ・NFA 検索器・C23 FFI 実装と、内部を直接検証する単体テスト |
-| `ken/include/` | C23 FFI 公開ヘッダー（`ken.h`） |
-| `ken/tests/` | 公開 API・仕様例集・予算・ゼロ確保・C23 FFI リンクなどの統合テスト |
+| `src/` | パターンコンパイラ・NFA 検索器・C23 FFI 実装と、内部を直接検証する単体テスト |
+| `include/` | C23 FFI 公開ヘッダー（`ken.h`） |
+| `tests/` | 公開 API・仕様例集・予算・ゼロ確保・C23 FFI リンクなどの統合テスト |
 | `docs/spec-cases/` | 読んで理解でき、継続して挙動を検証する Ken の仕様例 |
 
 C23 FFI の外部シンボルには `ken_`（型は `Ken`、定数・列挙子は `KEN_`）を付ける。その他の命名・責務分離は [共通規約](https://github.com/TappoyGK/suzrin/blob/main/docs/development-common.md#命名責務) に従う。
@@ -28,10 +28,10 @@ C23 FFI の外部シンボルには `ken_`（型は `Ken`、定数・列挙子�
 ## 整形・リント・確認
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --locked --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
-cargo test --workspace --locked
+cargo fmt -- --check
+cargo clippy --locked --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo test --locked
 git diff --check
 ```
 
