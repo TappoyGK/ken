@@ -2,14 +2,45 @@
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::HashSet;
+use std::ffi::{CStr, c_void};
 use std::fs;
 use std::path::PathBuf;
 
+use ken::ffi::{
+    KenAllocator, KenCError, KenCompiledProgram, KenCursor, KenProgram, KenStatus, KenUtf8,
+    ken_captures, ken_compile, ken_compiled_program_destroy, ken_cursor_init, ken_cursor_next,
+    ken_find, ken_full_match, ken_group_index, ken_is_match, ken_program_validate,
+    ken_utf8_validate, ken_workspace_align, ken_workspace_init, ken_workspace_size,
+};
 use ken::{
-    Allocator, Budget, Capture, CompileLimits, Cursor, ErrorKind, KenError, ProgramRef, Workspace,
-    captures, compile_into, find, full_match, group_index, is_match, validate_program,
+    Allocator, Budget, Capture, CompileLimits, Cursor, ErrorKind, KenError, ProgramRef, Span,
+    Workspace, captures, compile_into, find, full_match, group_index, is_match, validate_program,
     validate_utf8,
 };
+
+unsafe extern "C" fn c_std_alloc(_ctx: *mut c_void, size: usize, align: usize) -> *mut u8 {
+    if size == 0 {
+        return std::ptr::null_mut();
+    }
+    let layout = Layout::from_size_align(size, align).expect("valid layout");
+    unsafe { alloc(layout) }
+}
+
+unsafe extern "C" fn c_std_dealloc(_ctx: *mut c_void, ptr: *mut u8, size: usize, align: usize) {
+    if size == 0 || ptr.is_null() {
+        return;
+    }
+    let layout = Layout::from_size_align(size, align).expect("valid layout");
+    unsafe { dealloc(ptr, layout) }
+}
+
+fn c_allocator() -> KenAllocator {
+    KenAllocator {
+        ctx: std::ptr::null_mut(),
+        alloc: Some(c_std_alloc),
+        dealloc: Some(c_std_dealloc),
+    }
+}
 
 struct StdAlloc;
 
@@ -53,15 +84,13 @@ fn repo_root() -> PathBuf {
 
 fn collect_spec_rules() -> HashSet<String> {
     let mut rules = HashSet::new();
-    for rel in ["docs/spec.md", "docs/program-format.md", "docs/api.md"] {
-        let text = fs::read_to_string(repo_root().join(rel)).expect("read spec doc");
-        for line in text.lines() {
-            let trimmed = line.trim_start();
-            if let Some(rest) = trimmed.strip_prefix("**[")
-                && let Some(end) = rest.find("]**")
-            {
-                rules.insert(rest[..end].to_string());
-            }
+    let text = fs::read_to_string(repo_root().join("docs/spec.md")).expect("read spec.md");
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("**[")
+            && let Some(end) = rest.find("]**")
+        {
+            rules.insert(rest[..end].to_string());
         }
     }
     rules
@@ -241,8 +270,6 @@ fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) {
         "InvalidUtf8" => ErrorKind::InvalidUtf8,
         "LimitExceeded" => ErrorKind::LimitExceeded,
         "BudgetExceeded" => ErrorKind::BudgetExceeded,
-        "OutOfMemory" => ErrorKind::OutOfMemory,
-        "InvalidArgument" => ErrorKind::InvalidArgument,
         other => panic!("{}: unexpected error result {other}", case.id),
     };
     assert_eq!(err.kind, expected_kind, "{}: error kind mismatch", case.id);
@@ -257,6 +284,33 @@ fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) {
             "{}: byte_offset mismatch",
             case.id
         );
+    }
+}
+
+fn assert_c_error(case: &SpecCase, row: &ExpectedRow, status: KenStatus, err: KenCError) {
+    let expected_status = match row.result.as_str() {
+        "SyntaxError" => KenStatus::SyntaxError,
+        "InvalidUtf8" => KenStatus::InvalidUtf8,
+        "LimitExceeded" => KenStatus::LimitExceeded,
+        "BudgetExceeded" => KenStatus::BudgetExceeded,
+        other => panic!("{}: unexpected C error result {other}", case.id),
+    };
+    assert_eq!(status, expected_status, "{}: C status mismatch", case.id);
+    assert_eq!(
+        err.status, expected_status,
+        "{}: C err.status mismatch",
+        case.id
+    );
+    if let Some(ref exp_rule) = case.expected_rule {
+        let actual_rule = unsafe { CStr::from_ptr(err.rule_id) }
+            .to_str()
+            .expect("utf8 rule_id");
+        assert_eq!(actual_rule, exp_rule, "{}: C rule_id mismatch", case.id);
+    }
+    if let Some(off_str) = row.value.strip_prefix("offset=") {
+        let off: usize = off_str.parse().expect("offset usize");
+        assert!(err.has_offset, "{}: C err missing offset", case.id);
+        assert_eq!(err.byte_offset, off, "{}: C byte_offset mismatch", case.id);
     }
 }
 
@@ -323,13 +377,19 @@ fn verify_all_spec_cases() {
             }
 
             for row in &case.rows {
-                run_row(case, row);
+                let rust_rem = run_row(case, row);
+                let c_rem = run_row_c_ffi(case, row);
+                assert_eq!(
+                    rust_rem, c_rem,
+                    "{} ({}): remaining budget mismatch between Rust API and C23 FFI",
+                    case.id, row.op
+                );
             }
         }
     }
 }
 
-fn run_row(case: &SpecCase, row: &ExpectedRow) {
+fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
     let (limits, mut budget) = parse_limits_and_budget(&row.limits_spec);
 
     if row.op == "validate_utf8" {
@@ -338,7 +398,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
             Ok(_) => assert_eq!(row.result, "Match", "{}: expected Match", case.id),
             Err(e) => assert_error(case, row, e),
         }
-        return;
+        return budget.remaining;
     }
 
     let pat_bytes = case.pattern.as_deref().expect("pattern bytes");
@@ -349,7 +409,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
         Ok(s) => s,
         Err(e) => {
             assert_error(case, row, e);
-            return;
+            return budget.remaining;
         }
     };
 
@@ -365,11 +425,11 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
                 validate_program(p.as_ref()).expect("compiled program must be valid");
                 unsafe { p.destroy(&mut out_alloc) };
                 assert_eq!(row.result, "Match", "{}: expected Match", case.id);
-                return;
+                return budget.remaining;
             }
             Err(e) => {
                 assert_error(case, row, e);
-                return;
+                return budget.remaining;
             }
         }
     } else {
@@ -402,7 +462,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
             }
         }
         unsafe { compiled.destroy(&mut out_alloc) };
-        return;
+        return budget.remaining;
     }
 
     let input_bytes = case.input.as_deref().expect("input bytes");
@@ -460,7 +520,7 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
                     Err(e) => {
                         assert_error(case, row, e);
                         unsafe { compiled.destroy(&mut out_alloc) };
-                        return;
+                        return budget.remaining;
                     }
                 }
             }
@@ -475,6 +535,286 @@ fn run_row(case: &SpecCase, row: &ExpectedRow) {
     }
 
     unsafe { compiled.destroy(&mut out_alloc) };
+    budget.remaining
+}
+
+fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
+    let (limits, mut budget) = parse_limits_and_budget(&row.limits_spec);
+    let mut err = KenCError {
+        status: KenStatus::Match,
+        rule_id: std::ptr::null(),
+        message: std::ptr::null(),
+        has_offset: false,
+        byte_offset: 0,
+    };
+
+    if row.op == "validate_utf8" {
+        let bytes = case.input.as_deref().expect("input bytes");
+        let mut out_u = KenUtf8 {
+            bytes: std::ptr::null(),
+            len: 0,
+        };
+        let st = unsafe {
+            ken_utf8_validate(
+                bytes.as_ptr(),
+                bytes.len(),
+                &mut budget,
+                &mut out_u,
+                &mut err,
+            )
+        };
+        if st == KenStatus::Match {
+            assert_eq!(row.result, "Match", "{}: C expected Match", case.id);
+        } else {
+            assert_c_error(case, row, st, err);
+        }
+        return budget.remaining;
+    }
+
+    let pat_bytes = case.pattern.as_deref().expect("pattern bytes");
+    let mut pat_u = KenUtf8 {
+        bytes: std::ptr::null(),
+        len: 0,
+    };
+    let mut pat_budget = Budget::new(1_000_000);
+    let pst = unsafe {
+        ken_utf8_validate(
+            pat_bytes.as_ptr(),
+            pat_bytes.len(),
+            &mut pat_budget,
+            &mut pat_u,
+            &mut err,
+        )
+    };
+    if pst != KenStatus::Match {
+        assert_c_error(case, row, pst, err);
+        return budget.remaining;
+    }
+
+    let alloc = c_allocator();
+    let mut compiled = KenCompiledProgram {
+        program: KenProgram {
+            insts: std::ptr::null(),
+            inst_count: 0,
+            ranges: std::ptr::null(),
+            range_count: 0,
+            group_names: std::ptr::null(),
+            group_name_count: 0,
+            name_bytes: std::ptr::null(),
+            name_bytes_len: 0,
+            capture_count: 0,
+        },
+        block: std::ptr::null_mut(),
+        block_size: 0,
+        block_align: 0,
+    };
+
+    if row.op == "compile" {
+        let st = unsafe {
+            ken_compile(
+                pat_u,
+                limits,
+                &mut budget,
+                &alloc,
+                &alloc,
+                &mut compiled,
+                &mut err,
+            )
+        };
+        if st == KenStatus::Match {
+            let vst = unsafe { ken_program_validate(&compiled.program, &mut err) };
+            assert_eq!(
+                vst,
+                KenStatus::Match,
+                "{}: C compiled program invalid",
+                case.id
+            );
+            unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
+            assert_eq!(row.result, "Match", "{}: C expected Match", case.id);
+        } else {
+            assert_c_error(case, row, st, err);
+        }
+        return budget.remaining;
+    }
+
+    let mut comp_budget = Budget::new(1_000_000);
+    let cst = unsafe {
+        ken_compile(
+            pat_u,
+            limits,
+            &mut comp_budget,
+            &alloc,
+            &alloc,
+            &mut compiled,
+            &mut err,
+        )
+    };
+    assert_eq!(cst, KenStatus::Match, "{}: C compile failed", case.id);
+    let vst = unsafe { ken_program_validate(&compiled.program, &mut err) };
+    assert_eq!(
+        vst,
+        KenStatus::Match,
+        "{}: C program validate failed",
+        case.id
+    );
+
+    if let Some(rest) = row.op.strip_prefix("group_index(\"")
+        && let Some(name) = rest.strip_suffix("\")")
+    {
+        let mut idx: u16 = 0;
+        let found =
+            unsafe { ken_group_index(&compiled.program, name.as_ptr(), name.len(), &mut idx) };
+        if found {
+            assert_eq!(row.result, "Match", "{} C", case.id);
+            assert_eq!(idx.to_string(), row.value, "{} C", case.id);
+        } else {
+            assert_eq!(row.result, "NoMatch", "{} C", case.id);
+            assert_eq!(row.value, "none", "{} C", case.id);
+        }
+        unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
+        return budget.remaining;
+    }
+
+    let input_bytes = case.input.as_deref().expect("input bytes");
+    let input_u = KenUtf8 {
+        bytes: input_bytes.as_ptr(),
+        len: input_bytes.len(),
+    };
+
+    let with_caps =
+        row.op == "captures" || (row.op == "iter" && compiled.program.capture_count > 1);
+    let ws_size = unsafe { ken_workspace_size(&compiled.program, with_caps) };
+    let ws_align = ken_workspace_align();
+    let mut raw_buf = vec![0u8; ws_size + ws_align];
+    let offset = (ws_align - (raw_buf.as_ptr() as usize % ws_align)) % ws_align;
+    let ws_slice = &mut raw_buf[offset..offset + ws_size];
+    let mut ws: *mut Workspace = std::ptr::null_mut();
+    let wst = unsafe {
+        ken_workspace_init(
+            &compiled.program,
+            with_caps,
+            ws_slice.as_mut_ptr().cast::<c_void>(),
+            ws_slice.len(),
+            &mut ws,
+            &mut err,
+        )
+    };
+    assert_eq!(wst, KenStatus::Match, "{}: C ws init failed", case.id);
+
+    match row.op.as_str() {
+        "is_match" => {
+            let st = unsafe { ken_is_match(&compiled.program, ws, input_u, &mut budget, &mut err) };
+            match st {
+                KenStatus::Match => assert_eq!(row.result, "Match", "{} C", case.id),
+                KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
+                _ => assert_c_error(case, row, st, err),
+            }
+        }
+        "full_match" => {
+            let st =
+                unsafe { ken_full_match(&compiled.program, ws, input_u, &mut budget, &mut err) };
+            match st {
+                KenStatus::Match => assert_eq!(row.result, "Match", "{} C", case.id),
+                KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
+                _ => assert_c_error(case, row, st, err),
+            }
+        }
+        "find" => {
+            let mut sp = Span { begin: 0, end: 0 };
+            let st = unsafe {
+                ken_find(
+                    &compiled.program,
+                    ws,
+                    input_u,
+                    &mut budget,
+                    &mut sp,
+                    &mut err,
+                )
+            };
+            match st {
+                KenStatus::Match => {
+                    assert_eq!(row.result, "Match", "{} C", case.id);
+                    assert_eq!(
+                        format!("[{}, {})", sp.begin, sp.end),
+                        row.value,
+                        "{} C",
+                        case.id
+                    );
+                }
+                KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
+                _ => assert_c_error(case, row, st, err),
+            }
+        }
+        "captures" => {
+            let mut caps = vec![Capture::none(); usize::from(compiled.program.capture_count)];
+            let st = unsafe {
+                ken_captures(
+                    &compiled.program,
+                    ws,
+                    input_u,
+                    &mut budget,
+                    caps.as_mut_ptr(),
+                    caps.len(),
+                    &mut err,
+                )
+            };
+            match st {
+                KenStatus::Match => {
+                    assert_eq!(row.result, "Match", "{} C", case.id);
+                    assert_eq!(format_captures(&caps), row.value, "{} C", case.id);
+                }
+                KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
+                _ => assert_c_error(case, row, st, err),
+            }
+        }
+        "iter" => {
+            let mut cursor = KenCursor {
+                prog: std::ptr::null(),
+                input: KenUtf8 {
+                    bytes: std::ptr::null(),
+                    len: 0,
+                },
+                pos: 0,
+                done: false,
+            };
+            unsafe { ken_cursor_init(&mut cursor, &compiled.program, input_u) };
+            let mut caps = vec![Capture::none(); usize::from(compiled.program.capture_count)];
+            let mut spans = Vec::new();
+            loop {
+                let st = unsafe {
+                    ken_cursor_next(
+                        &mut cursor,
+                        ws,
+                        &mut budget,
+                        caps.as_mut_ptr(),
+                        caps.len(),
+                        &mut err,
+                    )
+                };
+                match st {
+                    KenStatus::Match => {
+                        spans.push(format!("[{}, {})", caps[0].span.begin, caps[0].span.end))
+                    }
+                    KenStatus::NoMatch => break,
+                    _ => {
+                        assert_c_error(case, row, st, err);
+                        unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
+                        return budget.remaining;
+                    }
+                }
+            }
+            if spans.is_empty() {
+                assert_eq!(row.result, "NoMatch", "{} C", case.id);
+            } else {
+                assert_eq!(row.result, "Match", "{} C", case.id);
+                assert_eq!(spans.join(", "), row.value, "{} C", case.id);
+            }
+        }
+        other => panic!("{}: unknown op {other}", case.id),
+    }
+
+    unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
+    budget.remaining
 }
 
 #[test]
@@ -556,7 +896,7 @@ fn cursor_next_rejects_short_capture_slice() {
         .next(ws, &mut Budget::new(10000), &mut small)
         .expect_err("must reject cap_len < capture_count");
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
-    assert_eq!(err.rule_id, "capi.validation");
+    assert_eq!(err.rule_id, "api.validation");
     unsafe { compiled.destroy(&mut out_alloc) };
 }
 

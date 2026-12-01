@@ -27,6 +27,6 @@
 | 列 | 値 |
 |---|---|
 | 操作 | `validate_utf8`、`compile`、`is_match`、`full_match`、`find`、`captures`、`iter`、`group_index("name")` |
-| 上限・予算 | `既定`、または `max_depth=N`・`max_insts=N`・`max_captures=N`・`max_ranges=N`・`budget=N` のカンマ区切り |
+| 上限・予算 | `既定`、または `max_depth=N`・`max_insts=N`・`max_captures=N`・`max_ranges=N`・`budget=N` のカンマ区切り（行の予算はその行の操作にだけ掛け、検索行の事前コンパイルには別の十分な予算を用い、入力は検証済み UTF-8 として渡す） |
 | 結果 | `Match`、`NoMatch`、`SyntaxError`、`InvalidUtf8`、`LimitExceeded`、`BudgetExceeded` |
 | 値 | `find` の `Match` は `` `[begin, end)` ``、`captures` の `Match` は `` `0:[b,e) 1:[b,e) 2:none` ``、`iter` の `Match` は `` `[b,e), [b,e)` ``、`group_index` は `` `番号` `` または `` `none` ``、エラーのオフセット検証は `` `offset=N` ``、それ以外は `` `—` `` |

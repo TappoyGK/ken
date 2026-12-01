@@ -228,11 +228,12 @@ fn c23_ffi_link_and_run() {
     // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ffi/ から生成してリンク検証する
     let status = Command::new("cargo")
         .arg("build")
+        .arg("--locked")
         .arg("--manifest-path")
         .arg(&ffi_manifest)
         .current_dir(&root)
         .status()
-        .expect("run cargo build --manifest-path ffi/Cargo.toml");
+        .expect("run cargo build --locked --manifest-path ffi/Cargo.toml");
     assert!(status.success(), "cargo build for ken-ffi failed");
 
     let tmp_dir = std::env::temp_dir().join(format!("ken_c23_test_{}", std::process::id()));

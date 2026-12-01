@@ -41,12 +41,12 @@ Ken は独立したライブラリとして設計・開発するが、背景と�
 
 ## 構成
 
-Ken は、`no_std`・外部依存ゼロの Rust クレート（`rlib` / `staticlib`）として実装し、Rust API と C23 FFI（`libken.a`・`ken.h`）を提供する。
+Ken は、`no_std`・外部依存ゼロの Rust クレート `ken`（`rlib`）と、C23 FFI 静的ライブラリ `libken.a` を生成する最終成果物クレート `ken-ffi`（`ffi/`、`staticlib`）の 2 クレートで構成し、Rust API と C23 FFI（`libken.a`・`include/ken.h`）を提供する。
 
 | 対象 | 役割 | 主な利用先 |
 |---|---|---|
-| **Rust API（`rlib`）** | パターンコンパイラおよび NFA 検索器 | Suz コンパイラ（定数パターンのコンパイル）、Rin 評価器（事前コンパイル・凍結・実行時検索） |
-| **C23 FFI（`libken.a`・`ken.h`）** | パターンコンパイラおよび NFA 検索器の C ABI | Suz の生成 C プログラム、C23 ホスト |
+| **`ken` クレート（`rlib`）** | パターンコンパイラおよび NFA 検索器（`no_std`・外部依存ゼロ） | Suz コンパイラ（定数パターンのコンパイル）、Rin 評価器（事前コンパイル・凍結・実行時検索） |
+| **`ken-ffi` クレート（`ffi/`、`libken.a`・`include/ken.h`）** | パターンコンパイラおよび NFA 検索器の C ABI（`staticlib`） | Suz の生成 C プログラム、C23 ホスト |
 
 ## 文書
 

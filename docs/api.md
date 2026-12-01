@@ -44,7 +44,14 @@
 
 ## 2. Rust API（`ken` クレート）
 
-**[api.rust-core]** `ken` クレートは外部クレート依存ゼロとし、`no_std`（`core` のみ）で `rlib` および `staticlib` としてビルドできる構成とする。
+**[api.rust-core]** `ken` クレートは外部クレート依存ゼロとし、`no_std`（`core` のみ）の `rlib` とする。`#[panic_handler]` は置かず、最終成果物側（`ken-ffi` または依存元の実行ファイル）へ委ねる。
+
+**[api.validation]** 次の引数・組み合わせ違反に対しては、`InvalidArgument`（規則 ID `api.validation`）を返す。
+- `Workspace::from_buf` に渡したバッファが `Workspace::required_align()` に整列していない、または `Workspace::required_bytes` 未満である場合
+- `captures` または `Cursor::next` に渡した `out_caps` の長さが `prog.capture_count` 未満である場合
+- `Workspace` が初期化した命令数より大きい `ProgramRef` を検索関数へ渡した場合
+- `with_captures == false` で初期化した `Workspace`、またはスロット数が不足する `Workspace` でキャプチャ付き検索を実行した場合
+- 検索開始位置が入力バイト長を超える場合
 
 ### 2.1 主要型
 
@@ -109,7 +116,7 @@ pub unsafe trait Allocator {
 }
 
 /// 不変 NFA プログラムへの借用ビュー（[prog.layout]）
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct ProgramRef<'a> {
     pub insts: &'a [KenInst],
     pub ranges: &'a [KenRange],
@@ -117,46 +124,79 @@ pub struct ProgramRef<'a> {
     pub name_bytes: &'a [u8],
     pub capture_count: u16,
 }
+
+/// アロケータの単一ブロック上に配置されたコンパイル済みプログラム
+#[derive(Debug)]
+pub struct CompiledProgram { /* 非公開フィールド */ }
+
+impl CompiledProgram {
+    pub fn as_ref(&self) -> ProgramRef<'_>;
+    /// 確保元アロケータで単一ブロックを解放する（arena 運用時は省略可）
+    pub unsafe fn destroy(self, out_alloc: &mut dyn Allocator);
+}
 ```
 
-- コンパイラは `out_alloc`（`Program` 本体用）と `scratch_alloc`（コンパイル一時領域用）を別引数で受け取り、Rin の `PermArena` と `WorkArena` へ分離配置できるようにする。
-- `ProgramRef<'a>` は、静的スライス、Rin の `PermArena` 上の凍結データ、動的コンパイル結果のいずれからも同一の型で検索器へ渡せる。
-- `Workspace::required_bytes(prog: ProgramRef<'_>, with_captures: bool) -> usize` および `Workspace::from_buf(prog, with_captures, buf: &mut [u8]) -> Result<Workspace<'_>, KenError>` により、呼び出し側が確保した作業領域上でゼロ確保検索を実行する。
+- コンパイラは `out_alloc`（`Program` 本体用、単一ブロック確保）と `scratch_alloc`（コンパイル一時領域用）を別引数で受け取り、Rin の `PermArena` と `WorkArena` へ分離配置できるようにする。
+- `CompiledProgram::destroy` は `out_alloc` と同じアロケータで単一ブロックを解放する。`dealloc` が無操作の `arena` で一括回収する場合は `destroy` を呼ばずに破棄してよい。
+- `ProgramRef<'a>` は、静的スライス、Rin の `PermArena` 上の凍結データ、`CompiledProgram::as_ref()` のいずれからも同一の型で検索器へ渡せる。
+- `Workspace::required_align() -> usize`、`Workspace::required_bytes(prog: ProgramRef<'_>, with_captures: bool) -> Option<usize>`、および `Workspace::from_buf<'a>(prog, with_captures, buf: &'a mut [u8]) -> Result<&'a mut Workspace, KenError>` により、呼び出し側が確保した作業領域上でゼロ確保検索を実行する。
 
 ### 2.3 操作一覧
 
 ```rust
-pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str, KenError>;
+// 命令コード・フラグ定数（program-format.md）
+pub const KEN_OP_CHAR: u8;
+pub const KEN_OP_ANY: u8;
+pub const KEN_OP_CLASS: u8;
+pub const KEN_OP_SPLIT: u8;
+pub const KEN_OP_JUMP: u8;
+pub const KEN_OP_SAVE: u8;
+pub const KEN_OP_ASSERT: u8;
+pub const KEN_OP_MATCH: u8;
+pub const KEN_CLASS_POSITIVE: u8;
+pub const KEN_CLASS_NEGATED: u8;
+pub const KEN_SPLIT_NEXT_FIRST: u8;
+pub const KEN_SPLIT_ALT_FIRST: u8;
+pub const KEN_ASSERT_START: u8;
+pub const KEN_ASSERT_END: u8;
 
-pub fn compile_into<'out>(
+pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str, KenError>;
+pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError>;
+
+pub fn compile_into(
     pattern: &str,
     limits: CompileLimits,
     budget: &mut Budget,
-    out_alloc: &'out mut dyn Allocator,
+    out_alloc: &mut dyn Allocator,
     scratch_alloc: &mut dyn Allocator,
-) -> Result<ProgramRef<'out>, KenError>;
+) -> Result<CompiledProgram, KenError>;
 
-pub fn is_match(prog: ProgramRef<'_>, ws: &mut Workspace<'_>, input: &str, budget: &mut Budget) -> Result<bool, KenError>;
-pub fn full_match(prog: ProgramRef<'_>, ws: &mut Workspace<'_>, input: &str, budget: &mut Budget) -> Result<bool, KenError>;
-pub fn find(prog: ProgramRef<'_>, ws: &mut Workspace<'_>, input: &str, budget: &mut Budget) -> Result<Option<Span>, KenError>;
+pub fn is_match(prog: ProgramRef<'_>, ws: &mut Workspace, input: &str, budget: &mut Budget) -> Result<bool, KenError>;
+pub fn full_match(prog: ProgramRef<'_>, ws: &mut Workspace, input: &str, budget: &mut Budget) -> Result<bool, KenError>;
+pub fn find(prog: ProgramRef<'_>, ws: &mut Workspace, input: &str, budget: &mut Budget) -> Result<Option<Span>, KenError>;
 pub fn captures(
     prog: ProgramRef<'_>,
-    ws: &mut Workspace<'_>,
+    ws: &mut Workspace,
     input: &str,
     budget: &mut Budget,
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError>;
 
 pub fn group_index(prog: ProgramRef<'_>, name: &str) -> Option<usize>;
+
+impl<'a> Cursor<'a> {
+    pub const fn new(prog: ProgramRef<'a>, input: &'a str) -> Self;
+    pub fn next(&mut self, ws: &mut Workspace, budget: &mut Budget, out_caps: &mut [Capture]) -> Result<bool, KenError>;
+}
 ```
 
-反復検索は `Cursor<'a>` と `cursor.next(ws, budget, out_caps)` で提供し、`[match.iter-next]` に従う。
+反復検索は `Cursor::new` と `Cursor::next` で提供し、`[match.iter-next]` に従う。
 
 ---
 
 ## 3. C23 FFI API（`libken.a`・`ken.h`）
 
-**[capi.standard]** C23 FFI は Rust 実装のパターンコンパイラおよび NFA 検索器を `staticlib`（`libken.a`）の C ABI として公開する。公開ヘッダー `ken.h` は C23（Suz ランタイムと同じ基準）に準拠し、`<stddef.h>`・`<stdint.h>` のみに依存する。公開識別子は Rin の C FFI（`rin.h`）と同じ規約とし、関数は `ken_`、型は `Ken`（UpperCamelCase）、定数・列挙子は `KEN_` で始める。
+**[capi.standard]** C23 FFI の静的ライブラリ `libken.a` は、`ken` クレートに依存する最終成果物クレート `ken-ffi`（`ffi/`）が `no_std` の `staticlib` として生成し、パターンコンパイラおよび NFA 検索器を C ABI として公開する。`ken-ffi` は `panic = "abort"` でビルドし、万一パニックへ到達した場合は標準エラーへ出力せず `abort()` で終了する。公開ヘッダー `ken.h` は C23（Suz ランタイムと同じ基準）に準拠し、`<stddef.h>`・`<stdint.h>` のみに依存する。公開識別子は Rin の C FFI（`rin.h`）と同じ規約とし、関数は `ken_`、型は `Ken`（UpperCamelCase）、定数・列挙子は `KEN_` で始める。
 
 ### 3.1 型定義
 

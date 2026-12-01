@@ -91,7 +91,7 @@ impl Workspace {
         if !addr.is_multiple_of(align) || buf.len() < layout.total_size {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "capi.validation",
+                "api.validation",
                 None,
                 "workspace buffer too small or misaligned",
             ));
@@ -258,7 +258,7 @@ pub fn captures(
     if out_caps.len() < usize::from(prog.capture_count) {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            "api.validation",
             None,
             "capture output slice too small",
         ));
@@ -296,7 +296,7 @@ impl<'a> Cursor<'a> {
         if out_caps.len() < usize::from(self.prog.capture_count) {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "capi.validation",
+                "api.validation",
                 None,
                 "capture output slice too small",
             ));
@@ -359,7 +359,7 @@ pub(crate) fn exec_search(
     if prog.insts.len() > layout.inst_count {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            "api.validation",
             None,
             "workspace initialized for smaller program",
         ));
@@ -369,7 +369,7 @@ pub(crate) fn exec_search(
     {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            "api.validation",
             None,
             "workspace not initialized for captures",
         ));
@@ -378,7 +378,7 @@ pub(crate) fn exec_search(
     if start_pos > bytes.len() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            "api.validation",
             None,
             "start offset out of bounds",
         ));
@@ -513,27 +513,20 @@ pub(crate) fn exec_search(
                 KEN_OP_CLASS => {
                     let start = inst.arg as usize;
                     let len = inst.aux as usize;
-                    let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
-                    if len == 0
-                        || end > prog.ranges.len()
-                        || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
-                    {
-                        return Err(invalid_prog_err());
-                    }
-                    let in_set = class_contains(&prog.ranges[start..end], cp);
+                    let in_set = class_contains(&prog.ranges[start..start + len], cp);
                     if inst.flags == KEN_CLASS_NEGATED {
                         !in_set
                     } else {
                         in_set
                     }
                 }
-                _ => return Err(invalid_prog_err()),
+                _ => {
+                    debug_assert!(false, "unexpected opcode in active thread list");
+                    false
+                }
             };
 
             if char_ok {
-                if pc + 1 >= prog.insts.len() {
-                    return Err(invalid_prog_err());
-                }
                 work_slots[..slot_count].copy_from_slice(t_slots);
                 add_epsilon_closure(
                     prog,
@@ -670,9 +663,7 @@ fn add_epsilon_closure(
         }
 
         let pc = entry.pc as usize;
-        if pc >= inst_count {
-            return Err(invalid_prog_err());
-        }
+        debug_assert!(pc < inst_count);
         if visited[pc] == gen_id {
             continue;
         }
