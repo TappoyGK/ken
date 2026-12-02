@@ -258,7 +258,7 @@ fn c23_ffi_link_and_run() {
     fs::write(&c_path, C23_TEST_SRC).expect("write C23 test source");
 
     let lib_path = root.join("target/debug/libken.a");
-    let inc_path = root.join("include");
+    let inc_path = root.join("ffi/include");
 
     let cc_status = Command::new("clang")
         .arg("-std=c23")

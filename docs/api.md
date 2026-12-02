@@ -156,6 +156,8 @@ impl CompiledProgram {
 }
 ```
 
+- `KenInst`・`KenRange`・`KenGroupName` は、`[prog.inst]`・`[prog.class-normalized]`・`[prog.group-names]` の C 構造体と同じメモリ配置（`#[repr(C)]`）と公開フィールドを持つ Rust の型として公開する（`Clone`・`Copy`・`Debug`・`PartialEq`・`Eq` を実装する）。
+- `Workspace` は内部フィールドを公開しない型であり、`Workspace::from_buf` でのみ構築できる。
 - コンパイラは `out_alloc`（`Program` 本体用、単一ブロック確保）と `scratch_alloc`（コンパイル一時領域用）を別引数で受け取り、Rin の `PermArena` と `WorkArena` へ分離配置できるようにする。
 - `CompiledProgram::destroy` は `out_alloc` と同じアロケータで単一ブロックを解放する。`dealloc` が無操作の `arena` で一括回収する場合は `destroy` を呼ばずに破棄してよい。
 - `ProgramRef<'a>` は、静的スライス、Rin の `PermArena` 上の凍結データ、`CompiledProgram::as_ref()` のいずれからも同一の型で検索器へ渡せる。
@@ -375,7 +377,12 @@ KenStatus ken_program_validate(
 );
 
 /* Workspace のサイズ計算と呼び出し側バッファでの初期化（[api.workspace-no-alloc]）
- * ken_workspace_size は不正な prog または必要サイズが size_t を超える場合に 0 を返す。
+ * ken_workspace_size は次のいずれかに該当する場合に 0 を返す
+ * （[prog.invariants] の詳細な整合性検証は ken_workspace_init が行う）：
+ * - prog == NULL
+ * - inst_count == 0 または capture_count == 0
+ * - 件数が 0 でないのに配列ポインタが NULL
+ * - 必要サイズが size_t を超える場合
  */
 size_t ken_workspace_size(const KenProgram *prog, bool with_captures);
 size_t ken_workspace_align(void);
