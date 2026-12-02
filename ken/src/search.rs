@@ -8,7 +8,7 @@ mod workspace;
 use crate::types::{Budget, Capture, ErrorKind, KenError, ProgramRef, Span};
 use crate::utf8::decode_valid_scalar;
 
-pub(crate) use vm::exec_search;
+pub(crate) use vm::{exec_match_bool, exec_search};
 pub use workspace::Workspace;
 
 /// 任意位置での部分一致の有無を調べる（`[match.operations]`）。
@@ -18,8 +18,7 @@ pub fn is_match(
     input: &str,
     budget: &mut Budget,
 ) -> Result<bool, KenError> {
-    let mut caps = [Capture::none(); 1];
-    exec_search(prog, ws, input, 0, false, false, budget, &mut caps)
+    exec_match_bool(prog, ws, input, false, budget)
 }
 
 /// 入力全体の一致の有無を調べる（`[match.operations]`）。
@@ -29,8 +28,7 @@ pub fn full_match(
     input: &str,
     budget: &mut Budget,
 ) -> Result<bool, KenError> {
-    let mut caps = [Capture::none(); 1];
-    exec_search(prog, ws, input, 0, true, false, budget, &mut caps)
+    exec_match_bool(prog, ws, input, true, budget)
 }
 
 /// 最左優先の最初の一致範囲を返す（`[match.operations]`）。

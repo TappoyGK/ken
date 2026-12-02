@@ -3,7 +3,7 @@
 use core::ptr::NonNull;
 
 use crate::program::{group_index, validate_program};
-use crate::search::{Workspace, exec_search};
+use crate::search::{Workspace, exec_match_bool, exec_search};
 use crate::types::{Budget, Capture, Span};
 use crate::utf8::{decode_valid_scalar, validate_utf8};
 
@@ -134,17 +134,9 @@ pub unsafe extern "C" fn ken_is_match(
         Ok(s) => s,
         Err(e) => return write_error(out_err, e),
     };
-    let mut caps = [Capture::none(); 1];
-    match exec_search(
-        pref,
-        unsafe { &mut *ws },
-        text,
-        0,
-        false,
-        false,
-        unsafe { &mut *budget },
-        &mut caps,
-    ) {
+    match exec_match_bool(pref, unsafe { &mut *ws }, text, false, unsafe {
+        &mut *budget
+    }) {
         Ok(true) => KenStatus::Match,
         Ok(false) => KenStatus::NoMatch,
         Err(e) => write_error(out_err, e),
@@ -174,17 +166,9 @@ pub unsafe extern "C" fn ken_full_match(
         Ok(s) => s,
         Err(e) => return write_error(out_err, e),
     };
-    let mut caps = [Capture::none(); 1];
-    match exec_search(
-        pref,
-        unsafe { &mut *ws },
-        text,
-        0,
-        true,
-        false,
-        unsafe { &mut *budget },
-        &mut caps,
-    ) {
+    match exec_match_bool(pref, unsafe { &mut *ws }, text, true, unsafe {
+        &mut *budget
+    }) {
         Ok(true) => KenStatus::Match,
         Ok(false) => KenStatus::NoMatch,
         Err(e) => write_error(out_err, e),
