@@ -1,16 +1,11 @@
 //! C23 FFI（`ffi/include/ken.h` と `libken.a`）のリンクおよび動作検証テスト。
 
-use std::ffi::OsString;
+#[path = "common/c23.rs"]
+mod c23;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn c_compiler() -> OsString {
-    match std::env::var_os("CC") {
-        Some(cc) if !cc.is_empty() => cc,
-        _ => OsString::from("clang"),
-    }
-}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -500,12 +495,8 @@ fn run_c23_source(tag: &str, src: &str) {
     };
     let inc_path = root.join("ffi/include");
 
-    let cc = c_compiler();
-    let cc_status = Command::new(&cc)
-        .arg("-std=c23")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
+    let (cc, mut cc_cmd) = c23::c23_command();
+    let cc_status = cc_cmd
         .arg("-I")
         .arg(&inc_path)
         .arg(&c_path)
@@ -545,12 +536,8 @@ fn assert_c23_compile_error(tag: &str, src: &str, expected_diag: &str) {
     let c_path = tmp_dir.join("neg.c");
     fs::write(&c_path, src).expect("write negative C23 source");
 
-    let cc = c_compiler();
-    let output = Command::new(&cc)
-        .arg("-std=c23")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
+    let (cc, mut cc_cmd) = c23::c23_command();
+    let output = cc_cmd
         .arg("-fsyntax-only")
         .arg("-I")
         .arg(&inc_path)

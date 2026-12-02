@@ -40,14 +40,14 @@ python3 scripts/test-ci-changes.py
 git diff --check
 ```
 
-`cargo build --workspace --release --locked` では、`panic = "abort"` のリリース版 `libken.a` を生成できることも確認する。作業中は変更に関係するテストで確認する。
+`cargo build --workspace --release --locked` では、`panic = "abort"` のリリース版 `libken.a` を生成できることも確認する。作業中は変更に関係するテストで確認する。上の `cargo test` は `CC` 未指定のため `PATH` 上の `clang` で動く。基準の Clang で確かめるときは、下の例のように `CC` を付ける。
 
 ### C23 テストで使う C コンパイラ
 
-C23 の統合テスト（`ken/tests/ffi_c23.rs`・`ken/tests/c_static_roundtrip.rs`）は、Suz と同じ本家の LLVM Clang（Homebrew の `llvm@23`）で検証することを基準とする。テストは環境変数 `CC` が設定されていればそのコンパイラを使用し、未設定の場合は `PATH` 上の `clang` を使用する。
+C23 の統合テスト（`ken/tests/ffi_c23.rs`・`ken/tests/c_static_roundtrip.rs`）は、Suz と同じ本家の LLVM Clang（Homebrew の `llvm@23`）で検証することを基準とする。テストは空でない環境変数 `CC` が設定されていればそのコンパイラを使用し、未設定または空の場合は `PATH` 上の `clang` を使用する。macOS では `xcrun --sdk macosx --show-sdk-path`（`DEVELOPER_DIR` に従う）で得た SDK をテスト側が `-isysroot` で明示して渡す。
 
 ```sh
-CC="$(brew --prefix llvm@23)/bin/clang" SDKROOT="$(xcrun --show-sdk-path)" cargo test --workspace --locked
+CC="$(brew --prefix llvm@23)/bin/clang" cargo test --workspace --locked
 ```
 
-`llvm@N` の版上げは Suz の方針（`TappoyGK/suz#306`：`rustc` の内蔵 LLVM と `llvm@N` を合わせて更新する手順）に従う。
+`llvm@N` の版上げ手順は [リリース手順の CI の実行条件](releasing.md#ci-の実行条件) を参照する。

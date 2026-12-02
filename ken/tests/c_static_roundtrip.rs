@@ -2,21 +2,15 @@
 //! `compile_into` → `write_c_static` → C23 静的埋め込み → `clang -std=c23` リンク実行による
 //! 往復検証（結果・キャプチャ・反復・名前解決・残り予算・詳細診断の一致）を行う。
 
+#[path = "common/c23.rs"]
+mod c23;
 #[path = "spec_cases/parser.rs"]
 mod parser;
 
 use std::alloc::{Layout, alloc, dealloc};
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
-
-fn c_compiler() -> OsString {
-    match std::env::var_os("CC") {
-        Some(cc) if !cc.is_empty() => cc,
-        _ => OsString::from("clang"),
-    }
-}
 
 use ken::{
     Allocator, Budget, Capture, CompileLimits, Cursor, ErrorKind, KenError, ProgramRef, Workspace,
@@ -514,12 +508,8 @@ int main(void) {{
     };
     let inc_path = root.join("ffi/include");
 
-    let cc = c_compiler();
-    let cc_status = Command::new(&cc)
-        .arg("-std=c23")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
+    let (cc, mut cc_cmd) = c23::c23_command();
+    let cc_status = cc_cmd
         .arg("-Werror=vla")
         .arg("-I")
         .arg(&inc_path)

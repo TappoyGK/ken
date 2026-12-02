@@ -62,7 +62,6 @@ jobs:
           brew install llvm@23
           LLVM_PREFIX="$(brew --prefix llvm@23)"
           echo "CC=${LLVM_PREFIX}/bin/clang" >> "$GITHUB_ENV"
-          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Set up Rust and report toolchain
         run: |
@@ -70,6 +69,7 @@ jobs:
           rustc --version
           cargo --version
           "$CC" --version
+          "$CC" --version | grep -q 'clang version 23\.'
           xcrun --show-sdk-version
 
       - name: Check formatting and lint
