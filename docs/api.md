@@ -52,6 +52,7 @@
 - `captures` または `Cursor::next` に渡した `out_caps` の長さが `prog.capture_count` 未満である場合
 - `Workspace` が初期化した命令数より大きい `ProgramRef` を検索関数へ渡した場合
 - `with_captures == false` で初期化した `Workspace`、またはスロット数が不足する `Workspace` でキャプチャ付き検索を実行した場合
+- `write_c_static` に不正な C 識別子（空文字列、ASCII 英字以外で始まる文字列、ASCII 英数字・`_` 以外の文字を含む文字列、連続アンダースコア `__` を含む文字列、または C23 キーワード）を渡した場合
 
 ### 2.1 主要型
 
@@ -213,9 +214,25 @@ impl<'a> Cursor<'a> {
     pub const fn new(prog: ProgramRef<'a>, input: &'a str) -> Self;
     pub fn next(&mut self, ws: &mut Workspace, budget: &mut Budget, out_caps: &mut [Capture]) -> Result<bool, KenError>;
 }
+
+/// `write_c_static` の失敗要因
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteCStaticError {
+    /// 出力前の入力検証失敗（不正な `ProgramRef` または不正な C 識別子）
+    InvalidInput(KenError),
+    /// 出力先 `core::fmt::Write` への書き込み失敗（部分出力が残り得る）
+    Fmt(core::fmt::Error),
+}
+
+pub fn write_c_static<W: core::fmt::Write + ?Sized>(
+    prog: ProgramRef<'_>,
+    ident: &str,
+    out: &mut W,
+) -> Result<(), WriteCStaticError>;
 ```
 
-反復検索は `Cursor::new` と `Cursor::next` で提供し、`[match.iter-next]` に従う。
+- 反復検索は `Cursor::new` と `Cursor::next` で提供し、`[match.iter-next]` に従う。
+- `write_c_static` は `[prog.c-static]` に従い、出力前に `validate_program` および `ident` 検証を完了する。入力検証に失敗した場合は出力先へ 1 バイトも書き込まず `WriteCStaticError::InvalidInput` を返す。書き込み途中で出力先が失敗した場合は `WriteCStaticError::Fmt` を返し、出力先に部分出力が残り得る。
 
 ---
 

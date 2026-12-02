@@ -135,3 +135,8 @@ static const KenProgram pat0 = {
 
 - 静的埋め込みの `KenProgram` はプログラム終了まで有効であり、実行時の確保・解放を必要としない。
 - 動的にコンパイルした `Program` と静的埋め込みの `KenProgram` は、同じ命令列であればすべての検索操作で同一の結果および同一の予算消費を返さなければならない。
+- `ken::write_c_static(prog, ident, out)` は、次の契約に従って決定的な C23 ソースを出力する。
+  - **出力する識別子**：記述子は `static const KenProgram <ident>`、補助配列は `<ident>_insts`・`<ident>_ranges`・`<ident>_group_names`・`<ident>_name_bytes` とする。同一翻訳単位内での `<ident>` および補助配列名の衝突回避は呼び出し側の責任とする。
+  - **識別子の制約**：`ident` は空でない ASCII 文字列とし、先頭は ASCII 英字（`a-z`・`A-Z`）、2 文字目以降は ASCII 英数字または `_` のみとする。C の予約識別子を避けるため `_` 始まりおよび連続アンダースコア `__` を禁止し、C23 のキーワードも禁止する。
+  - **空の表の扱い**：C23 は長さ 0 の配列を認めないため、要素数 0 の表（`ranges`・`group_names`・`name_bytes`）は配列定義を出力せず、`KenProgram` 構造体のポインタに `NULL`、件数に `0` を設定する。
+  - **決定性**：同じ `ProgramRef` と `ident` に対する出力は、実行環境・ビルド設定に依存せず常にバイト単位で一致する。
