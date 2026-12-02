@@ -64,6 +64,8 @@ gh pr create --base main --head release/vVERSION --draft \
 
 `changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、仕様書（`docs/spec.md`・`docs/program-format.md`・`docs/api.md`）と仕様例集（`docs/spec-cases.md`・`docs/spec-cases/`）以外の `.md` だけの変更、または変更したファイルがない場合は、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、この省略を行わない。判定の実装は [判定スクリプト](../scripts/ci-changes.py) を参照する。
 
+`checks` ジョブ（macOS）の C23 テストは、Homebrew の本家 LLVM Clang（`llvm@23`）を `CC` で指定して実行する（macOS SDK は `DEVELOPER_DIR` と `SDKROOT` で選択する）。`llvm@N` の版上げは Suz の手順（`TappoyGK/suz#306`：`rustc` の LLVM と合わせて更新）に従う。Linux の `determinism-linux` ジョブは C23 テストを実行しない。
+
 ## 4. `main` の再検査と成果物の取得
 
 マージによる `main` への push で、CI（`checks`・`determinism-linux`・`determinism-platforms`）が再実行される。失敗した場合は公開を止め、修正を別の PR で行う。マージ済みのコミットが CI の失敗によって自動で取り消されることはない。[CI の実行条件](#ci-の実行条件) で検査を省いた `main` のコミットには成果物がないので、公開の対象にできない。

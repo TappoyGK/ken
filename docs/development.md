@@ -41,3 +41,13 @@ git diff --check
 ```
 
 `cargo build --workspace --release --locked` では、`panic = "abort"` のリリース版 `libken.a` を生成できることも確認する。作業中は変更に関係するテストで確認する。
+
+### C23 テストで使う C コンパイラ
+
+C23 の統合テスト（`ken/tests/ffi_c23.rs`・`ken/tests/c_static_roundtrip.rs`）は、Suz と同じ本家の LLVM Clang（Homebrew の `llvm@23`）で検証することを基準とする。テストは環境変数 `CC` が設定されていればそのコンパイラを使用し、未設定の場合は `PATH` 上の `clang` を使用する。
+
+```sh
+CC="$(brew --prefix llvm@23)/bin/clang" SDKROOT="$(xcrun --show-sdk-path)" cargo test --workspace --locked
+```
+
+`llvm@N` の版上げは Suz の方針（`TappoyGK/suz#306`：`rustc` の内蔵 LLVM と `llvm@N` を合わせて更新する手順）に従う。

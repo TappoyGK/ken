@@ -45,7 +45,6 @@ jobs:
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-      CC: clang
     outputs:
       determinism: ${{ steps.determinism.outputs.digest }}
     steps:
@@ -58,12 +57,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install LLVM Clang (llvm@23)
+        run: |
+          brew install llvm@23
+          LLVM_PREFIX="$(brew --prefix llvm@23)"
+          echo "CC=${LLVM_PREFIX}/bin/clang" >> "$GITHUB_ENV"
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+
       - name: Set up Rust and report toolchain
         run: |
           rustup show
           rustc --version
           cargo --version
-          clang --version
+          "$CC" --version
           xcrun --show-sdk-version
 
       - name: Check formatting and lint

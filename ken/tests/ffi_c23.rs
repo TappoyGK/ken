@@ -1,8 +1,16 @@
 //! C23 FFI（`ffi/include/ken.h` と `libken.a`）のリンクおよび動作検証テスト。
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+
+fn c_compiler() -> OsString {
+    match std::env::var_os("CC") {
+        Some(cc) if !cc.is_empty() => cc,
+        _ => OsString::from("clang"),
+    }
+}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -492,7 +500,8 @@ fn run_c23_source(tag: &str, src: &str) {
     };
     let inc_path = root.join("ffi/include");
 
-    let cc_status = Command::new("clang")
+    let cc = c_compiler();
+    let cc_status = Command::new(&cc)
         .arg("-std=c23")
         .arg("-Wall")
         .arg("-Wextra")
@@ -504,8 +513,12 @@ fn run_c23_source(tag: &str, src: &str) {
         .arg("-o")
         .arg(&bin_path)
         .status()
-        .expect("run clang");
-    assert!(cc_status.success(), "clang C23 link failed ({tag})");
+        .unwrap_or_else(|e| panic!("run C compiler ({}): {e}", cc.to_string_lossy()));
+    assert!(
+        cc_status.success(),
+        "C23 link failed ({tag}, CC={})",
+        cc.to_string_lossy()
+    );
 
     let run_status = Command::new(&bin_path).status().expect("run C23 binary");
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -532,7 +545,8 @@ fn assert_c23_compile_error(tag: &str, src: &str, expected_diag: &str) {
     let c_path = tmp_dir.join("neg.c");
     fs::write(&c_path, src).expect("write negative C23 source");
 
-    let output = Command::new("clang")
+    let cc = c_compiler();
+    let output = Command::new(&cc)
         .arg("-std=c23")
         .arg("-Wall")
         .arg("-Wextra")
@@ -542,7 +556,7 @@ fn assert_c23_compile_error(tag: &str, src: &str, expected_diag: &str) {
         .arg(&inc_path)
         .arg(&c_path)
         .output()
-        .expect("run clang -fsyntax-only");
+        .unwrap_or_else(|e| panic!("run C compiler ({}): {e}", cc.to_string_lossy()));
     let _ = fs::remove_dir_all(&tmp_dir);
 
     assert!(

@@ -6,9 +6,17 @@
 mod parser;
 
 use std::alloc::{Layout, alloc, dealloc};
+use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
+
+fn c_compiler() -> OsString {
+    match std::env::var_os("CC") {
+        Some(cc) if !cc.is_empty() => cc,
+        _ => OsString::from("clang"),
+    }
+}
 
 use ken::{
     Allocator, Budget, Capture, CompileLimits, Cursor, ErrorKind, KenError, ProgramRef, Workspace,
@@ -506,7 +514,8 @@ int main(void) {{
     };
     let inc_path = root.join("ffi/include");
 
-    let cc_status = Command::new("clang")
+    let cc = c_compiler();
+    let cc_status = Command::new(&cc)
         .arg("-std=c23")
         .arg("-Wall")
         .arg("-Wextra")
@@ -519,10 +528,11 @@ int main(void) {{
         .arg("-o")
         .arg(&bin_path)
         .status()
-        .expect("run clang");
+        .unwrap_or_else(|e| panic!("run C compiler ({}): {e}", cc.to_string_lossy()));
     assert!(
         cc_status.success(),
-        "clang C23 link failed for generated static programs"
+        "C23 link failed for generated static programs (CC={})",
+        cc.to_string_lossy()
     );
 
     let run_status = Command::new(&bin_path)
