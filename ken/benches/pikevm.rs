@@ -39,15 +39,39 @@ fn alloc_ws_buf(prog: ProgramRef<'_>, with_captures: bool) -> Vec<u8> {
     buf.split_off(offset)
 }
 
-fn bench_median<F: FnMut()>(name: &str, bytes_per_iter: usize, samples: usize, mut f: F) {
-    // ウォームアップ
-    f();
+fn make_large_text(size_bytes: usize, tail: &str) -> String {
+    assert!(size_bytes >= tail.len());
+    let body_len = size_bytes - tail.len();
+    let mut text = String::with_capacity(size_bytes);
+    let chunk = "alpha_beta gamma_delta epsilon zeta eta theta iota kappa lambda ";
+    while text.len() < body_len {
+        text.push_str(chunk);
+    }
+    text.truncate(body_len);
+    text.push_str(tail);
+    assert_eq!(text.len(), size_bytes);
+    text
+}
+
+fn bench_median<F: FnMut() -> u64>(
+    name: &str,
+    bytes_per_iter: usize,
+    samples: usize,
+    mut f: F,
+) -> u64 {
+    // ウォームアップと基準予算消費量の記録
+    let expected_budget = f();
+    assert!(expected_budget > 0, "{name}: budget must be consumed");
 
     let mut durations = Vec::with_capacity(samples);
     for _ in 0..samples {
         let start = Instant::now();
-        f();
+        let spent = f();
         durations.push(start.elapsed());
+        assert_eq!(
+            spent, expected_budget,
+            "{name}: budget consumption must be deterministic"
+        );
     }
     durations.sort_unstable();
     let median: Duration = durations[samples / 2];
@@ -58,10 +82,11 @@ fn bench_median<F: FnMut()>(name: &str, bytes_per_iter: usize, samples: usize, m
         0.0
     };
     println!(
-        "{name:<32} median={:8.3} ms  ({:7.2} MiB/s)",
+        "{name:<32} median={:8.3} ms  ({:7.2} MiB/s)  budget={expected_budget}",
         secs * 1_000.0,
         mb_per_sec
     );
+    expected_budget
 }
 
 fn main() {
@@ -70,99 +95,153 @@ fn main() {
     let limits = CompileLimits::default();
     let samples = 5usize;
 
-    // 1 MiB ASCII テキスト（数字列を含まないため末尾まで走査する）
-    let mut text_1mb = String::with_capacity(1024 * 1024);
-    let chunk = "alpha_beta gamma_delta epsilon zeta eta theta iota kappa lambda ";
-    while text_1mb.len() < 1024 * 1024 {
-        text_1mb.push_str(chunk);
+    // 1〜8 MiB の大容量入力に対する is_match / find / 文字クラス / captures
+    for &mb in &[1usize, 8usize] {
+        let size = mb << 20;
+        let text_miss = make_large_text(size, "");
+        let text_tail_kv = make_large_text(size, " target_key=12345");
+
+        // 1a. 日付パターン不一致全走査（is_match / find の予算一致も検証）
+        {
+            let mut cb = Budget::new(1_000_000);
+            let compiled = compile_into(
+                "[0-9]{4}-[0-9]{2}-[0-9]{2}",
+                limits,
+                &mut cb,
+                &mut out_alloc,
+                &mut scratch_alloc,
+            )
+            .expect("compile date");
+            let prog = compiled.as_ref();
+            let mut ws_buf = alloc_ws_buf(prog, false);
+            let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
+
+            let b_is = bench_median(
+                &format!("large_{mb}mb_is_match_miss"),
+                text_miss.len(),
+                samples,
+                || {
+                    let mut b = Budget::new(u64::MAX);
+                    let m = is_match(prog, ws, black_box(&text_miss), &mut b).expect("is_match");
+                    assert!(!m);
+                    u64::MAX - b.remaining
+                },
+            );
+            let b_find = bench_median(
+                &format!("large_{mb}mb_find_miss"),
+                text_miss.len(),
+                samples,
+                || {
+                    let mut b = Budget::new(u64::MAX);
+                    let sp = find(prog, ws, black_box(&text_miss), &mut b).expect("find");
+                    assert!(sp.is_none());
+                    u64::MAX - b.remaining
+                },
+            );
+            assert_eq!(
+                b_is, b_find,
+                "large_{mb}mb is_match and find must consume identical budget"
+            );
+            unsafe { compiled.destroy(&mut out_alloc) };
+        }
+
+        // 1b. 小レンジ文字クラス（レンジ 4 個）
+        {
+            let mut cb = Budget::new(1_000_000);
+            let compiled = compile_into(
+                "[a-zA-Z0-9_]+@example\\.com",
+                limits,
+                &mut cb,
+                &mut out_alloc,
+                &mut scratch_alloc,
+            )
+            .expect("compile small class");
+            let prog = compiled.as_ref();
+            let mut ws_buf = alloc_ws_buf(prog, false);
+            let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
+
+            bench_median(
+                &format!("large_{mb}mb_class_small_is_match"),
+                text_miss.len(),
+                samples,
+                || {
+                    let mut b = Budget::new(u64::MAX);
+                    let m = is_match(prog, ws, black_box(&text_miss), &mut b).expect("is_match");
+                    assert!(!m);
+                    u64::MAX - b.remaining
+                },
+            );
+            unsafe { compiled.destroy(&mut out_alloc) };
+        }
+
+        // 1c. 多レンジ文字クラス（レンジ 12 個）
+        {
+            let mut cb = Budget::new(1_000_000);
+            let compiled = compile_into(
+                "[0-13-46-7A-CE-GI-KM-OQ-SU-Wac-eg-ik-m]+!",
+                limits,
+                &mut cb,
+                &mut out_alloc,
+                &mut scratch_alloc,
+            )
+            .expect("compile many class");
+            let prog = compiled.as_ref();
+            let mut ws_buf = alloc_ws_buf(prog, false);
+            let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
+
+            bench_median(
+                &format!("large_{mb}mb_class_many_is_match"),
+                text_miss.len(),
+                samples,
+                || {
+                    let mut b = Budget::new(u64::MAX);
+                    let m = is_match(prog, ws, black_box(&text_miss), &mut b).expect("is_match");
+                    assert!(!m);
+                    u64::MAX - b.remaining
+                },
+            );
+            unsafe { compiled.destroy(&mut out_alloc) };
+        }
+
+        // 1d. 大容量入力に対するキャプチャ検索（末尾のみ一致）
+        {
+            let mut cb = Budget::new(1_000_000);
+            let compiled = compile_into(
+                "(?<key>[a-z_]+)=(?<val>[0-9]+)",
+                limits,
+                &mut cb,
+                &mut out_alloc,
+                &mut scratch_alloc,
+            )
+            .expect("compile large captures");
+            let prog = compiled.as_ref();
+            let mut ws_buf = alloc_ws_buf(prog, true);
+            let ws = Workspace::from_buf(prog, true, &mut ws_buf).expect("ws cap");
+            let mut caps = vec![Capture::none(); usize::from(prog.capture_count)];
+
+            bench_median(
+                &format!("large_{mb}mb_captures_tail"),
+                text_tail_kv.len(),
+                samples,
+                || {
+                    let mut b = Budget::new(u64::MAX);
+                    let m = captures(prog, ws, black_box(&text_tail_kv), &mut b, &mut caps)
+                        .expect("captures");
+                    assert!(m);
+                    assert!(caps[1].participated && caps[2].participated);
+                    assert_eq!(
+                        &text_tail_kv[caps[1].span.begin..caps[1].span.end],
+                        "target_key"
+                    );
+                    assert_eq!(&text_tail_kv[caps[2].span.begin..caps[2].span.end], "12345");
+                    u64::MAX - b.remaining
+                },
+            );
+            unsafe { compiled.destroy(&mut out_alloc) };
+        }
     }
-    text_1mb.truncate(1024 * 1024);
 
-    // 1. 1 MiB 入力での is_match / find（日付パターン不一致全走査）
-    {
-        let mut cb = Budget::new(1_000_000);
-        let compiled = compile_into(
-            "[0-9]{4}-[0-9]{2}-[0-9]{2}",
-            limits,
-            &mut cb,
-            &mut out_alloc,
-            &mut scratch_alloc,
-        )
-        .expect("compile date");
-        let prog = compiled.as_ref();
-        let mut ws_buf = alloc_ws_buf(prog, false);
-        let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
-
-        bench_median("large_1mb_is_match_miss", text_1mb.len(), samples, || {
-            let mut b = Budget::new(u64::MAX);
-            let m = is_match(prog, ws, black_box(&text_1mb), &mut b).expect("is_match");
-            assert!(!m);
-        });
-        bench_median("large_1mb_find_miss", text_1mb.len(), samples, || {
-            let mut b = Budget::new(u64::MAX);
-            let sp = find(prog, ws, black_box(&text_1mb), &mut b).expect("find");
-            assert!(sp.is_none());
-        });
-        unsafe { compiled.destroy(&mut out_alloc) };
-    }
-
-    // 2. 1 MiB 入力での小レンジ文字クラス（レンジ 4 個）
-    {
-        let mut cb = Budget::new(1_000_000);
-        let compiled = compile_into(
-            "[a-zA-Z0-9_]+@example\\.com",
-            limits,
-            &mut cb,
-            &mut out_alloc,
-            &mut scratch_alloc,
-        )
-        .expect("compile small class");
-        let prog = compiled.as_ref();
-        let mut ws_buf = alloc_ws_buf(prog, false);
-        let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
-
-        bench_median(
-            "large_1mb_class_small_is_match",
-            text_1mb.len(),
-            samples,
-            || {
-                let mut b = Budget::new(u64::MAX);
-                let m = is_match(prog, ws, black_box(&text_1mb), &mut b).expect("is_match");
-                assert!(!m);
-            },
-        );
-        unsafe { compiled.destroy(&mut out_alloc) };
-    }
-
-    // 3. 1 MiB 入力での多レンジ文字クラス（レンジ 12 個）
-    {
-        let mut cb = Budget::new(1_000_000);
-        let compiled = compile_into(
-            "[0-13-46-7A-CE-GI-KM-OQ-SU-Wac-eg-ik-m]+!",
-            limits,
-            &mut cb,
-            &mut out_alloc,
-            &mut scratch_alloc,
-        )
-        .expect("compile many class");
-        let prog = compiled.as_ref();
-        let mut ws_buf = alloc_ws_buf(prog, false);
-        let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws");
-
-        bench_median(
-            "large_1mb_class_many_is_match",
-            text_1mb.len(),
-            samples,
-            || {
-                let mut b = Budget::new(u64::MAX);
-                let m = is_match(prog, ws, black_box(&text_1mb), &mut b).expect("is_match");
-                assert!(!m);
-            },
-        );
-        unsafe { compiled.destroy(&mut out_alloc) };
-    }
-
-    // 4. 病的パターン (a*)*b（線形時間・ε閉包ホットパス）
+    // 2. 病的パターン (a*)*b（線形時間・ε閉包ホットパス）
     {
         let mut cb = Budget::new(1_000_000);
         let compiled = compile_into(
@@ -182,11 +261,12 @@ fn main() {
             let mut b = Budget::new(u64::MAX);
             let m = is_match(prog, ws, black_box(&input), &mut b).expect("is_match");
             assert!(!m);
+            u64::MAX - b.remaining
         });
         unsafe { compiled.destroy(&mut out_alloc) };
     }
 
-    // 5. 短文字列への大量反復（find / full_match / named captures）
+    // 3. 短文字列への大量反復（full_match / find / named captures）
     {
         let mut cb = Budget::new(1_000_000);
         let compiled = compile_into(
@@ -213,6 +293,7 @@ fn main() {
                 let m = full_match(prog, ws_nocap, black_box(line), &mut b).expect("full_match");
                 assert!(m);
             }
+            u64::MAX - b.remaining
         });
         bench_median("short_20k_find", total_bytes, samples, || {
             let mut b = Budget::new(u64::MAX);
@@ -220,6 +301,7 @@ fn main() {
                 let sp = find(prog, ws_nocap, black_box(line), &mut b).expect("find");
                 assert!(sp.is_some());
             }
+            u64::MAX - b.remaining
         });
         let mut caps = vec![Capture::none(); usize::from(prog.capture_count)];
         bench_median("short_20k_named_captures", total_bytes, samples, || {
@@ -229,11 +311,12 @@ fn main() {
                     captures(prog, ws_cap, black_box(line), &mut b, &mut caps).expect("captures");
                 assert!(m);
             }
+            u64::MAX - b.remaining
         });
         unsafe { compiled.destroy(&mut out_alloc) };
     }
 
-    // 6. 非重複反復検索（Cursor::next）
+    // 4. 非重複反復検索（Cursor::next）
     {
         let mut cb = Budget::new(1_000_000);
         let compiled = compile_into(
@@ -263,6 +346,7 @@ fn main() {
                 count += 1;
             }
             assert_eq!(count, 4000);
+            u64::MAX - b.remaining
         });
         unsafe { compiled.destroy(&mut out_alloc) };
     }
