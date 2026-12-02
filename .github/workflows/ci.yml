@@ -19,11 +19,39 @@ env:
   CC: clang
 
 jobs:
-  check:
+  changes:
+    name: classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      required: ${{ steps.filter.outputs.required }}
+    steps:
+      - name: Check out source and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify change classification
+        run: python3 scripts/test-ci-changes.py
+
+      - name: Classify changed files
+        id: filter
+        run: python3 scripts/ci-changes.py
+
+  checks:
     name: checks
+    needs: changes
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.required != 'false')
     runs-on: macos-26
     timeout-minutes: 15
     steps:
+      - name: Require successful change classification
+        if: needs.changes.result != 'success'
+        run: exit 1
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,13 +75,32 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --locked --no-deps
 
-      - name: Run tests
-        run: cargo test --workspace --locked
-
-      - name: Build release artifacts
-        run: cargo build --workspace --release --locked
-
-      - name: Verify release artifacts
+      - name: Run tests (debug and release)
         run: |
+          cargo test --workspace --locked
+          cargo test --workspace --locked --release
+
+      - name: Build and verify release artifacts
+        run: |
+          cargo build --workspace --release --locked
           test -f target/release/libken.a
           test -f ffi/include/ken.h
+
+      - name: Package verified main artifacts
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          mkdir -p dist
+          cp target/release/libken.a dist/libken.a
+          cp ffi/include/ken.h dist/ken.h
+          (cd dist && shasum -a 256 libken.a ken.h > SHA256SUMS)
+          printf '%s\n' "$GITHUB_SHA" > dist/COMMIT
+          tar -C dist -czf ken-macos-arm64.tar.gz libken.a ken.h SHA256SUMS COMMIT
+
+      - name: Save verified main artifacts
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ken-macos-arm64-${{ github.sha }}
+          path: ken-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
