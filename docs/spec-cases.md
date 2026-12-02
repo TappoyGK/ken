@@ -16,7 +16,7 @@
 - 例は `spec-cases/` の分野別ファイルに分ける。
 - 各例は `### ID 題名` で始める（`ID` は `接頭辞-3桁番号`、全ファイルを通して一意）。
 - 本文に `主根拠：` に続けて `spec.md` の規則 ID をバッククォート付きの角括弧で記載する（例：`` 主根拠：`[utf8.scalar]` ``）。
-- エラーになる例には `` 期待規則：`[rule.id]` `` を記載し、実際のエラーの規則 ID と完全一致で検証する。
+- エラーになる例には `` 期待規則：`[rule.id]` `` を記載し、実際のエラーの規則 ID と完全一致で検証する（`期待規則：` も `spec.md` の規則 ID を記載する）。
 - 入力データは次の太字ラベルと直後の `text` コードブロックで指定する（不要なラベルは省略する）。
   - `**パターン：**`：パターン文字列（ブロック内の末尾改行 1 つはブロック終端として除き、内容をそのまま UTF-8 バイト列として渡す。空パターンは空ブロックとする）。
   - `**パターン（16進数）：**`：空白と改行を除いた 2 桁 16 進バイト列をパターンとして渡す。
@@ -27,6 +27,6 @@
 | 列 | 値 |
 |---|---|
 | 操作 | `validate_utf8`、`compile`、`is_match`、`full_match`、`find`、`captures`、`iter`、`group_index("name")` |
-| 上限・予算 | `既定`、または `max_depth=N`・`max_insts=N`・`max_captures=N`・`max_ranges=N`・`budget=N` のカンマ区切り |
+| 上限・予算 | `既定`、または `max_depth=N`・`max_insts=N`・`max_captures=N`・`max_ranges=N`・`budget=N` のカンマ区切り（行の予算はその行の操作にだけ掛け、`validate_utf8`・`compile` 以外の行の事前コンパイルには別の十分な予算を用い、`max_*` の上限は事前コンパイルにも適用する。入力は検証済み UTF-8 として渡す） |
 | 結果 | `Match`、`NoMatch`、`SyntaxError`、`InvalidUtf8`、`LimitExceeded`、`BudgetExceeded` |
 | 値 | `find` の `Match` は `` `[begin, end)` ``、`captures` の `Match` は `` `0:[b,e) 1:[b,e) 2:none` ``、`iter` の `Match` は `` `[b,e), [b,e)` ``、`group_index` は `` `番号` `` または `` `none` ``、エラーのオフセット検証は `` `offset=N` ``、それ以外は `` `—` `` |
