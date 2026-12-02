@@ -2,6 +2,12 @@
 
 利用者に関わる変更をバージョンごとに記載し、関連する PR のリンクを付ける。イシューへのリンクは記載しない。
 
+## v0.1.2
+
+- C23 FFI ヘッダ（`ffi/include/ken.h`）および `ken::write_c_static` を C23 機能で厳格化した。`KenStatus` の固定基底型 `int32_t`（Rust `#[repr(i32)]`）化、意味ごとに分離した `enum : uint8_t` 定数への置換（`#define` 廃止）、全非 `void` 公開関数への `[[nodiscard]]` 付与、`KenInst`・`KenRange`・`KenGroupName` のレイアウト `static_assert`、C23 専用リテラル構築マクロ `KEN_UTF8_LIT`、`write_c_static` の空表 `nullptr` 化および `static constexpr uint16_t <ident>_capture_count` 出力を追加した（[PR #17](https://github.com/TappoyGK/ken/pull/17)）。
+- 外部依存なしの PikeVM ベンチマーク（`cargo bench --locked -p ken`）を常設し、予算消費および決定性を完全に維持したまま検索器のホットパスを最適化した（`is_match` / `full_match` 専用経路 `exec_match_bool`、`WANT_CAPTURES` 特化、ε 閉包の末尾遷移化、4 レンジ以下の線形スキャン短絡により 1.05〜2.16 倍高速化）（[PR #19](https://github.com/TappoyGK/ken/pull/19)）。
+- C23 統合テストが環境変数 `CC` を優先し、macOS では `xcrun --sdk macosx --show-sdk-path` の SDK を `-isysroot` で明示するよう変更した。あわせて CI（`macos-26`）の C コンパイラを Suz と同じ Homebrew の本家 LLVM Clang（`llvm@23`）へ統一した（[PR #20](https://github.com/TappoyGK/ken/pull/20)）。
+
 ## v0.1.1
 
 - 不変 `ProgramRef` を C23 の `static const` 配列と `KenProgram` 記述子へ決定的に出力する公開 API `ken::write_c_static` と `WriteCStaticError` を追加し、仕様例集の全検索・名前解決行での往復検証を整備した（[PR #11](https://github.com/TappoyGK/ken/pull/11)）。
