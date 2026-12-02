@@ -62,7 +62,7 @@ gh pr create --base main --head release/vVERSION --draft \
 | `main` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上。検証した成果物のアーカイブ（`ken-macos-arm64.tar.gz`）を Actions に保存する（下の条件で検査を省く場合は保存しない） |
 | 手動実行 | `checks`・`determinism-linux`・`determinism-platforms` | 同上。変更の分類による省略をしない（成果物の保存は行わない） |
 
-`changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、仕様書（`docs/spec.md`・`docs/program-format.md`・`docs/api.md`）と仕様例集（`docs/spec-cases.md`・`docs/spec-cases/`）以外の `.md` だけの変更では、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、この省略を行わない。判定の実装は [判定スクリプト](../scripts/ci-changes.py) を参照する。
+`changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、仕様書（`docs/spec.md`・`docs/program-format.md`・`docs/api.md`）と仕様例集（`docs/spec-cases.md`・`docs/spec-cases/`）以外の `.md` だけの変更、または変更したファイルがない場合は、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、この省略を行わない。判定の実装は [判定スクリプト](../scripts/ci-changes.py) を参照する。
 
 ## 4. `main` の再検査と成果物の取得
 
