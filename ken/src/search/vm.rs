@@ -11,6 +11,185 @@ use super::workspace::{EPS_RESTORE, EPS_VISIT, EpsEntry, Workspace};
 
 const UNSET: usize = usize::MAX;
 
+/// 一致有無のみを返す高速経路（`is_match`・`full_match` 専用）。
+///
+/// スロット配列の読み書き・コピー・`EPS_RESTORE` の積載を完全に省きつつ、
+/// NFA 命令の訪問順・検証・予算消費（`[budget.model]`）は [`exec_search`] と完全に一致させる。
+pub(crate) fn exec_match_bool(
+    prog: ProgramRef<'_>,
+    ws: &mut Workspace,
+    input: &str,
+    full: bool,
+    budget: &mut Budget,
+) -> Result<bool, KenError> {
+    if prog.insts.is_empty() || prog.capture_count == 0 {
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"prog.invariants",
+                None,
+                c"invalid empty program or zero capture_count",
+            )
+        });
+    }
+
+    let layout = ws.layout;
+    if prog.insts.len() > layout.inst_count {
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"workspace initialized for smaller program",
+            )
+        });
+    }
+
+    let bytes = input.as_bytes();
+
+    // SAFETY: `ws` は `layout.total_size` バイトの有効な独自バッファ先頭を指し、
+    // 各スライスは互いに重ならない。`eps_stack` 領域は `align_of::<EpsEntry>() >= align_of::<u32>()`
+    // かつ `size_of::<EpsEntry>() >= size_of::<u32>()` のため `u32` スライスとして安全に利用できる。
+    let base = (ws as *mut Workspace).cast::<u8>();
+    let (visited, curr_pcs_buf, next_pcs_buf, eps_pcs) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(
+                base.add(layout.visited_off).cast::<u32>(),
+                layout.inst_count,
+            ),
+            core::slice::from_raw_parts_mut(
+                base.add(layout.curr_pcs_off).cast::<u32>(),
+                layout.inst_count,
+            ),
+            core::slice::from_raw_parts_mut(
+                base.add(layout.next_pcs_off).cast::<u32>(),
+                layout.inst_count,
+            ),
+            core::slice::from_raw_parts_mut(
+                base.add(layout.eps_stack_off).cast::<u32>(),
+                layout.eps_cap,
+            ),
+        )
+    };
+
+    let mut gen_id = ws.gen_id;
+    let mut curr_pcs = curr_pcs_buf;
+    let mut next_pcs = next_pcs_buf;
+    let mut curr_len = 0usize;
+    let mut matched = false;
+
+    macro_rules! tri {
+        ($e:expr) => {
+            if let Err(e) = $e {
+                ws.gen_id = gen_id;
+                return Err(e);
+            }
+        };
+    }
+
+    let mut pos = 0usize;
+    loop {
+        let can_start = !matched && (!full || pos == 0);
+        if can_start {
+            if curr_len == 0 {
+                gen_id = next_gen(gen_id, visited);
+            }
+            tri!(add_epsilon_closure_bool(
+                prog,
+                0,
+                pos,
+                bytes.len(),
+                budget,
+                gen_id,
+                visited,
+                curr_pcs,
+                &mut curr_len,
+                eps_pcs,
+            ));
+        }
+
+        let is_eof = pos == bytes.len();
+        let (cp, char_len) = if is_eof {
+            (0u32, 0usize)
+        } else {
+            decode_valid_scalar(&bytes[pos..])
+        };
+
+        let mut next_len = 0usize;
+        gen_id = next_gen(gen_id, visited);
+
+        for &raw_pc in &curr_pcs[..curr_len] {
+            let pc = raw_pc as usize;
+            let inst = prog.insts[pc];
+
+            if inst.op == KEN_OP_MATCH {
+                tri!(budget.consume(1));
+                if !full || is_eof {
+                    matched = true;
+                    break;
+                }
+                continue;
+            }
+
+            if is_eof {
+                continue;
+            }
+
+            tri!(budget.consume(1));
+            let char_ok = match inst.op {
+                KEN_OP_CHAR => cp == inst.arg,
+                KEN_OP_ANY => cp != 0x000A,
+                KEN_OP_CLASS => {
+                    let start = inst.arg as usize;
+                    let len = inst.aux as usize;
+                    let in_set = class_contains(&prog.ranges[start..start + len], cp);
+                    if inst.flags == KEN_CLASS_NEGATED {
+                        !in_set
+                    } else {
+                        in_set
+                    }
+                }
+                _ => {
+                    debug_assert!(false, "unexpected opcode in active thread list");
+                    false
+                }
+            };
+
+            if char_ok {
+                tri!(add_epsilon_closure_bool(
+                    prog,
+                    (pc + 1) as u32,
+                    pos + char_len,
+                    bytes.len(),
+                    budget,
+                    gen_id,
+                    visited,
+                    next_pcs,
+                    &mut next_len,
+                    eps_pcs,
+                ));
+            }
+        }
+
+        core::mem::swap(&mut curr_pcs, &mut next_pcs);
+        curr_len = next_len;
+
+        if is_eof {
+            break;
+        }
+        if matched && curr_len == 0 {
+            break;
+        }
+        if full && curr_len == 0 {
+            break;
+        }
+        pos += char_len;
+    }
+
+    ws.gen_id = gen_id;
+    Ok(matched)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn exec_search(
     prog: ProgramRef<'_>,
@@ -19,6 +198,23 @@ pub(crate) fn exec_search(
     start_pos: usize,
     full: bool,
     want_captures: bool,
+    budget: &mut Budget,
+    out_caps: &mut [Capture],
+) -> Result<bool, KenError> {
+    if want_captures {
+        exec_search_inner::<true>(prog, ws, input, start_pos, full, budget, out_caps)
+    } else {
+        exec_search_inner::<false>(prog, ws, input, start_pos, full, budget, out_caps)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn exec_search_inner<const WANT_CAPTURES: bool>(
+    prog: ProgramRef<'_>,
+    ws: &mut Workspace,
+    input: &str,
+    start_pos: usize,
+    full: bool,
     budget: &mut Budget,
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError> {
@@ -44,7 +240,7 @@ pub(crate) fn exec_search(
             )
         });
     }
-    if want_captures
+    if WANT_CAPTURES
         && (!layout.with_captures || usize::from(prog.capture_count) * 2 > layout.slot_count)
     {
         return Err(const {
@@ -68,7 +264,7 @@ pub(crate) fn exec_search(
         });
     }
 
-    let slot_count = if want_captures {
+    let slot_count = if WANT_CAPTURES {
         usize::from(prog.capture_count) * 2
     } else {
         2
@@ -151,14 +347,18 @@ pub(crate) fn exec_search(
             if curr_len == 0 {
                 gen_id = next_gen(gen_id, visited);
             }
-            work_slots[..slot_count].fill(UNSET);
-            tri!(add_epsilon_closure(
+            if WANT_CAPTURES {
+                work_slots[..slot_count].fill(UNSET);
+            } else {
+                work_slots[0] = UNSET;
+                work_slots[1] = UNSET;
+            }
+            tri!(add_epsilon_closure::<WANT_CAPTURES>(
                 prog,
                 0,
                 pos,
                 bytes.len(),
                 slot_count,
-                want_captures,
                 budget,
                 gen_id,
                 visited,
@@ -181,16 +381,22 @@ pub(crate) fn exec_search(
         let mut next_len = 0usize;
         gen_id = next_gen(gen_id, visited);
 
-        for tid in 0..curr_len {
-            let pc = curr_pcs[tid] as usize;
+        for (tid, &raw_pc) in curr_pcs[..curr_len].iter().enumerate() {
+            let pc = raw_pc as usize;
             let inst = prog.insts[pc];
-            let t_slots = &curr_slots[tid * slot_count..(tid + 1) * slot_count];
+            let slot_off = tid * slot_count;
 
             if inst.op == KEN_OP_MATCH {
                 tri!(budget.consume(1));
                 if !full || is_eof {
                     matched = true;
-                    best_slots[..slot_count].copy_from_slice(t_slots);
+                    if WANT_CAPTURES {
+                        best_slots[..slot_count]
+                            .copy_from_slice(&curr_slots[slot_off..slot_off + slot_count]);
+                    } else {
+                        best_slots[0] = curr_slots[slot_off];
+                        best_slots[1] = curr_slots[slot_off + 1];
+                    }
                     // 最左優先: これより低優先のスレッドはすべて打ち切る
                     break;
                 }
@@ -222,14 +428,19 @@ pub(crate) fn exec_search(
             };
 
             if char_ok {
-                work_slots[..slot_count].copy_from_slice(t_slots);
-                tri!(add_epsilon_closure(
+                if WANT_CAPTURES {
+                    work_slots[..slot_count]
+                        .copy_from_slice(&curr_slots[slot_off..slot_off + slot_count]);
+                } else {
+                    work_slots[0] = curr_slots[slot_off];
+                    work_slots[1] = curr_slots[slot_off + 1];
+                }
+                tri!(add_epsilon_closure::<WANT_CAPTURES>(
                     prog,
                     (pc + 1) as u32,
                     pos + char_len,
                     bytes.len(),
                     slot_count,
-                    want_captures,
                     budget,
                     gen_id,
                     visited,
@@ -264,7 +475,7 @@ pub(crate) fn exec_search(
         return Ok(false);
     }
 
-    let out_groups = if want_captures {
+    let out_groups = if WANT_CAPTURES {
         usize::from(prog.capture_count)
     } else {
         1
@@ -294,6 +505,17 @@ fn next_gen(gen_id: u32, visited: &mut [u32]) -> u32 {
 
 #[inline]
 fn class_contains(ranges: &[KenRange], cp: u32) -> bool {
+    if ranges.len() <= 4 {
+        for &r in ranges {
+            if cp < r.lo {
+                return false;
+            }
+            if cp <= r.hi {
+                return true;
+            }
+        }
+        return false;
+    }
     let mut lo = 0usize;
     let mut hi = ranges.len();
     while lo < hi {
@@ -323,13 +545,121 @@ const fn invalid_prog_err() -> KenError {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_epsilon_closure(
+#[inline]
+fn add_epsilon_closure_bool(
+    prog: ProgramRef<'_>,
+    start_pc: u32,
+    pos: usize,
+    input_len: usize,
+    budget: &mut Budget,
+    gen_id: u32,
+    visited: &mut [u32],
+    list_pcs: &mut [u32],
+    list_len: &mut usize,
+    eps_pcs: &mut [u32],
+) -> Result<(), KenError> {
+    let inst_count = prog.insts.len();
+    let max_prog_slot = u32::from(prog.capture_count) * 2;
+    let mut sp = 0usize;
+    let mut pc = start_pc as usize;
+
+    loop {
+        debug_assert!(pc < inst_count);
+        if visited[pc] != gen_id {
+            visited[pc] = gen_id;
+            let inst = prog.insts[pc];
+            match inst.op {
+                KEN_OP_JUMP => {
+                    budget.consume(1)?;
+                    if (inst.arg as usize) >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    pc = inst.arg as usize;
+                    continue;
+                }
+                KEN_OP_SPLIT => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count
+                        || (inst.arg as usize) >= inst_count
+                        || (inst.flags != 0 && inst.flags != KEN_SPLIT_ALT_FIRST)
+                    {
+                        return Err(invalid_prog_err());
+                    }
+                    let next_pc = (pc + 1) as u32;
+                    let (high, low) = if inst.flags == KEN_SPLIT_ALT_FIRST {
+                        (inst.arg, next_pc)
+                    } else {
+                        (next_pc, inst.arg)
+                    };
+                    eps_pcs[sp] = low;
+                    sp += 1;
+                    pc = high as usize;
+                    continue;
+                }
+                KEN_OP_SAVE => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count || u32::from(inst.aux) >= max_prog_slot {
+                        return Err(invalid_prog_err());
+                    }
+                    pc += 1;
+                    continue;
+                }
+                KEN_OP_ASSERT => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    let ok = match inst.flags {
+                        KEN_ASSERT_START => pos == 0,
+                        KEN_ASSERT_END => pos == input_len,
+                        _ => return Err(invalid_prog_err()),
+                    };
+                    if ok {
+                        pc += 1;
+                        continue;
+                    }
+                }
+                KEN_OP_CHAR | KEN_OP_ANY | KEN_OP_CLASS | KEN_OP_MATCH => {
+                    if inst.op != KEN_OP_MATCH && pc + 1 >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    if inst.op == KEN_OP_CLASS {
+                        let start = inst.arg as usize;
+                        let len = inst.aux as usize;
+                        let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
+                        if len == 0
+                            || end > prog.ranges.len()
+                            || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
+                        {
+                            return Err(invalid_prog_err());
+                        }
+                    }
+                    let idx = *list_len;
+                    list_pcs[idx] = pc as u32;
+                    *list_len = idx + 1;
+                }
+                _ => return Err(invalid_prog_err()),
+            }
+        }
+
+        if sp == 0 {
+            break;
+        }
+        sp -= 1;
+        pc = eps_pcs[sp] as usize;
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn add_epsilon_closure<const WANT_CAPTURES: bool>(
     prog: ProgramRef<'_>,
     start_pc: u32,
     pos: usize,
     input_len: usize,
     slot_count: usize,
-    want_captures: bool,
     budget: &mut Budget,
     gen_id: u32,
     visited: &mut [u32],
@@ -342,155 +672,131 @@ fn add_epsilon_closure(
     let inst_count = prog.insts.len();
     let max_prog_slot = u32::from(prog.capture_count) * 2;
     let mut sp = 0usize;
-    eps_stack[sp] = EpsEntry {
-        kind: EPS_VISIT,
-        _pad: 0,
-        slot: 0,
-        pc: start_pc,
-        prev_val: 0,
-    };
-    sp += 1;
+    let mut pc = start_pc as usize;
 
-    while sp > 0 {
-        sp -= 1;
-        let entry = eps_stack[sp];
-        if entry.kind == EPS_RESTORE {
-            work_slots[entry.slot as usize] = entry.prev_val;
-            continue;
-        }
-
-        let pc = entry.pc as usize;
+    loop {
         debug_assert!(pc < inst_count);
-        if visited[pc] == gen_id {
-            continue;
-        }
-        visited[pc] = gen_id;
-
-        let inst = prog.insts[pc];
-        match inst.op {
-            KEN_OP_JUMP => {
-                budget.consume(1)?;
-                if (inst.arg as usize) >= inst_count {
-                    return Err(invalid_prog_err());
+        if visited[pc] != gen_id {
+            visited[pc] = gen_id;
+            let inst = prog.insts[pc];
+            match inst.op {
+                KEN_OP_JUMP => {
+                    budget.consume(1)?;
+                    if (inst.arg as usize) >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    pc = inst.arg as usize;
+                    continue;
                 }
-                eps_stack[sp] = EpsEntry {
-                    kind: EPS_VISIT,
-                    _pad: 0,
-                    slot: 0,
-                    pc: inst.arg,
-                    prev_val: 0,
-                };
-                sp += 1;
-            }
-            KEN_OP_SPLIT => {
-                budget.consume(1)?;
-                if pc + 1 >= inst_count
-                    || (inst.arg as usize) >= inst_count
-                    || (inst.flags != 0 && inst.flags != KEN_SPLIT_ALT_FIRST)
-                {
-                    return Err(invalid_prog_err());
-                }
-                let next_pc = (pc + 1) as u32;
-                let (high, low) = if inst.flags == KEN_SPLIT_ALT_FIRST {
-                    (inst.arg, next_pc)
-                } else {
-                    (next_pc, inst.arg)
-                };
-                // LIFO のため低優先を先に、高優先を後に積む
-                eps_stack[sp] = EpsEntry {
-                    kind: EPS_VISIT,
-                    _pad: 0,
-                    slot: 0,
-                    pc: low,
-                    prev_val: 0,
-                };
-                sp += 1;
-                eps_stack[sp] = EpsEntry {
-                    kind: EPS_VISIT,
-                    _pad: 0,
-                    slot: 0,
-                    pc: high,
-                    prev_val: 0,
-                };
-                sp += 1;
-            }
-            KEN_OP_SAVE => {
-                budget.consume(1)?;
-                if pc + 1 >= inst_count || u32::from(inst.aux) >= max_prog_slot {
-                    return Err(invalid_prog_err());
-                }
-                let slot = inst.aux as usize;
-                if slot < slot_count {
-                    let prev_val = work_slots[slot];
-                    work_slots[slot] = pos;
-                    eps_stack[sp] = EpsEntry {
-                        kind: EPS_RESTORE,
-                        _pad: 0,
-                        slot: inst.aux,
-                        pc: 0,
-                        prev_val,
+                KEN_OP_SPLIT => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count
+                        || (inst.arg as usize) >= inst_count
+                        || (inst.flags != 0 && inst.flags != KEN_SPLIT_ALT_FIRST)
+                    {
+                        return Err(invalid_prog_err());
+                    }
+                    let next_pc = (pc + 1) as u32;
+                    let (high, low) = if inst.flags == KEN_SPLIT_ALT_FIRST {
+                        (inst.arg, next_pc)
+                    } else {
+                        (next_pc, inst.arg)
                     };
-                    sp += 1;
-                }
-                eps_stack[sp] = EpsEntry {
-                    kind: EPS_VISIT,
-                    _pad: 0,
-                    slot: 0,
-                    pc: (pc + 1) as u32,
-                    prev_val: 0,
-                };
-                sp += 1;
-            }
-            KEN_OP_ASSERT => {
-                budget.consume(1)?;
-                if pc + 1 >= inst_count {
-                    return Err(invalid_prog_err());
-                }
-                let ok = match inst.flags {
-                    KEN_ASSERT_START => pos == 0,
-                    KEN_ASSERT_END => pos == input_len,
-                    _ => return Err(invalid_prog_err()),
-                };
-                if ok {
                     eps_stack[sp] = EpsEntry {
                         kind: EPS_VISIT,
                         _pad: 0,
                         slot: 0,
-                        pc: (pc + 1) as u32,
+                        pc: low,
                         prev_val: 0,
                     };
                     sp += 1;
+                    pc = high as usize;
+                    continue;
                 }
-            }
-            KEN_OP_CHAR | KEN_OP_ANY | KEN_OP_CLASS | KEN_OP_MATCH => {
-                if inst.op != KEN_OP_MATCH && pc + 1 >= inst_count {
-                    return Err(invalid_prog_err());
-                }
-                if inst.op == KEN_OP_CLASS {
-                    let start = inst.arg as usize;
-                    let len = inst.aux as usize;
-                    let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
-                    if len == 0
-                        || end > prog.ranges.len()
-                        || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
-                    {
+                KEN_OP_SAVE => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count || u32::from(inst.aux) >= max_prog_slot {
                         return Err(invalid_prog_err());
                     }
+                    let slot = inst.aux as usize;
+                    if slot < slot_count {
+                        let prev_val = work_slots[slot];
+                        work_slots[slot] = pos;
+                        eps_stack[sp] = EpsEntry {
+                            kind: EPS_RESTORE,
+                            _pad: 0,
+                            slot: inst.aux,
+                            pc: 0,
+                            prev_val,
+                        };
+                        sp += 1;
+                    }
+                    pc += 1;
+                    continue;
                 }
-                if want_captures {
-                    budget.consume(slot_count as u64)?;
+                KEN_OP_ASSERT => {
+                    budget.consume(1)?;
+                    if pc + 1 >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    let ok = match inst.flags {
+                        KEN_ASSERT_START => pos == 0,
+                        KEN_ASSERT_END => pos == input_len,
+                        _ => return Err(invalid_prog_err()),
+                    };
+                    if ok {
+                        pc += 1;
+                        continue;
+                    }
                 }
-                let idx = *list_len;
-                list_pcs[idx] = pc as u32;
-                let dst = &mut list_slots[idx * slot_count..(idx + 1) * slot_count];
-                dst.copy_from_slice(&work_slots[..slot_count]);
-                *list_len = idx + 1;
+                KEN_OP_CHAR | KEN_OP_ANY | KEN_OP_CLASS | KEN_OP_MATCH => {
+                    if inst.op != KEN_OP_MATCH && pc + 1 >= inst_count {
+                        return Err(invalid_prog_err());
+                    }
+                    if inst.op == KEN_OP_CLASS {
+                        let start = inst.arg as usize;
+                        let len = inst.aux as usize;
+                        let end = start.checked_add(len).ok_or_else(invalid_prog_err)?;
+                        if len == 0
+                            || end > prog.ranges.len()
+                            || (inst.flags != 0 && inst.flags != KEN_CLASS_NEGATED)
+                        {
+                            return Err(invalid_prog_err());
+                        }
+                    }
+                    if WANT_CAPTURES {
+                        budget.consume(slot_count as u64)?;
+                    }
+                    let idx = *list_len;
+                    list_pcs[idx] = pc as u32;
+                    if WANT_CAPTURES {
+                        let dst = &mut list_slots[idx * slot_count..(idx + 1) * slot_count];
+                        dst.copy_from_slice(&work_slots[..slot_count]);
+                    } else {
+                        let off = idx * 2;
+                        list_slots[off] = work_slots[0];
+                        list_slots[off + 1] = work_slots[1];
+                    }
+                    *list_len = idx + 1;
+                }
+                _ => return Err(invalid_prog_err()),
             }
-            _ => return Err(invalid_prog_err()),
+        }
+
+        loop {
+            if sp == 0 {
+                return Ok(());
+            }
+            sp -= 1;
+            let entry = eps_stack[sp];
+            if entry.kind == EPS_RESTORE {
+                work_slots[entry.slot as usize] = entry.prev_val;
+            } else {
+                pc = entry.pc as usize;
+                break;
+            }
         }
     }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -598,5 +904,73 @@ mod tests {
         }
         // ラップアラウンドして小さい世代番号へ戻っていることを確認
         assert!(ws_wrap.gen_id < 1000);
+
+        // exec_match_bool も exec_search（want_captures=false）と結果・予算が完全一致すること
+        let mut buf_bool = AlignedBuf([0u8; 4096]);
+        let ws_bool = Workspace::from_buf(prog, false, &mut buf_bool.0).unwrap();
+        ws_bool.gen_id = u32::MAX - 2;
+        for (input, full) in [
+            ("xxaaayy", false),
+            ("xxaaayy", true),
+            ("aaa", true),
+            ("xyz", false),
+        ] {
+            let mut b_ref = Budget::new(100_000);
+            let mut caps_ref = [Capture::none(); 1];
+            let res_ref = exec_search(
+                prog,
+                ws_base,
+                input,
+                0,
+                full,
+                false,
+                &mut b_ref,
+                &mut caps_ref,
+            );
+
+            let mut b_fast = Budget::new(100_000);
+            let res_fast = exec_match_bool(prog, ws_bool, input, full, &mut b_fast);
+
+            assert_eq!(res_fast, res_ref, "input={input}, full={full}");
+            assert_eq!(
+                b_fast.remaining, b_ref.remaining,
+                "budget mismatch: input={input}, full={full}"
+            );
+        }
+        assert!(ws_bool.gen_id < 1000);
+    }
+
+    #[test]
+    fn class_contains_small_and_large_range_tables() {
+        let small = [
+            KenRange { lo: 10, hi: 20 },
+            KenRange { lo: 30, hi: 30 },
+            KenRange { lo: 40, hi: 50 },
+            KenRange { lo: 60, hi: 70 },
+        ];
+        for cp in 0..=80 {
+            let expected = (10..=20).contains(&cp)
+                || cp == 30
+                || (40..=50).contains(&cp)
+                || (60..=70).contains(&cp);
+            assert_eq!(class_contains(&small[..1], cp), (10..=20).contains(&cp));
+            assert_eq!(class_contains(&small, cp), expected);
+        }
+
+        let large = [
+            KenRange { lo: 10, hi: 12 },
+            KenRange { lo: 20, hi: 22 },
+            KenRange { lo: 30, hi: 32 },
+            KenRange { lo: 40, hi: 42 },
+            KenRange { lo: 50, hi: 52 },
+        ];
+        for cp in 0..=60 {
+            let expected = (10..=12).contains(&cp)
+                || (20..=22).contains(&cp)
+                || (30..=32).contains(&cp)
+                || (40..=42).contains(&cp)
+                || (50..=52).contains(&cp);
+            assert_eq!(class_contains(&large, cp), expected);
+        }
     }
 }

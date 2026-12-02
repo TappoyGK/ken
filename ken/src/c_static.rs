@@ -165,7 +165,8 @@ const fn op_c_name(op: u8) -> &'static str {
 ///
 /// 入力検証（`validate_program` および `ident` 検証）は最初の書き込み前に完了し、
 /// 失敗時は何も出力せず [`WriteCStaticError::InvalidInput`] を返す。
-/// 要素数 0 の表（`ranges`・`group_names`・`name_bytes`）は配列を出さず `NULL` と `0` で初期化する。
+/// 要素数 0 の表（`ranges`・`group_names`・`name_bytes`）は配列を出さず `nullptr` と `0U` で初期化し、
+/// キャプチャ総数は固定長配列サイズや `static_assert` に使える `static constexpr uint16_t <ident>_capture_count` として併設する。
 pub fn write_c_static<W: fmt::Write + ?Sized>(
     prog: ProgramRef<'_>,
     ident: &str,
@@ -219,31 +220,36 @@ pub fn write_c_static<W: fmt::Write + ?Sized>(
         writeln!(out, "}};")?;
     }
 
+    writeln!(
+        out,
+        "static constexpr uint16_t {ident}_capture_count = {}U;",
+        prog.capture_count
+    )?;
     writeln!(out, "static const KenProgram {ident} = {{")?;
     writeln!(out, "    .insts = {ident}_insts,")?;
     writeln!(out, "    .inst_count = {}U,", prog.insts.len())?;
     if prog.ranges.is_empty() {
-        writeln!(out, "    .ranges = NULL,")?;
+        writeln!(out, "    .ranges = nullptr,")?;
         writeln!(out, "    .range_count = 0U,")?;
     } else {
         writeln!(out, "    .ranges = {ident}_ranges,")?;
         writeln!(out, "    .range_count = {}U,", prog.ranges.len())?;
     }
     if prog.group_names.is_empty() {
-        writeln!(out, "    .group_names = NULL,")?;
+        writeln!(out, "    .group_names = nullptr,")?;
         writeln!(out, "    .group_name_count = 0U,")?;
     } else {
         writeln!(out, "    .group_names = {ident}_group_names,")?;
         writeln!(out, "    .group_name_count = {}U,", prog.group_names.len())?;
     }
     if prog.name_bytes.is_empty() {
-        writeln!(out, "    .name_bytes = NULL,")?;
+        writeln!(out, "    .name_bytes = nullptr,")?;
         writeln!(out, "    .name_bytes_len = 0U,")?;
     } else {
         writeln!(out, "    .name_bytes = {ident}_name_bytes,")?;
         writeln!(out, "    .name_bytes_len = {}U,", prog.name_bytes.len())?;
     }
-    writeln!(out, "    .capture_count = {},", prog.capture_count)?;
+    writeln!(out, "    .capture_count = {ident}_capture_count,")?;
     writeln!(out, "}};")?;
 
     Ok(())
@@ -345,16 +351,24 @@ mod tests {
     }
 
     #[test]
-    fn empty_tables_emit_null_and_zero_and_are_deterministic() {
+    fn empty_tables_emit_nullptr_and_constexpr_capture_count_deterministically() {
         let prog = minimal_prog();
         let mut out1 = FixedBuf::<1024>::new();
         let mut out2 = FixedBuf::<1024>::new();
         write_c_static(prog, "pat0", &mut out1).unwrap();
         write_c_static(prog, "pat0", &mut out2).unwrap();
         assert_eq!(out1.as_str(), out2.as_str());
-        assert!(out1.as_str().contains(".ranges = NULL,"));
-        assert!(out1.as_str().contains(".group_names = NULL,"));
-        assert!(out1.as_str().contains(".name_bytes = NULL,"));
+        assert!(
+            out1.as_str()
+                .contains("static constexpr uint16_t pat0_capture_count = 1U;")
+        );
+        assert!(out1.as_str().contains(".ranges = nullptr,"));
+        assert!(out1.as_str().contains(".group_names = nullptr,"));
+        assert!(out1.as_str().contains(".name_bytes = nullptr,"));
+        assert!(
+            out1.as_str()
+                .contains(".capture_count = pat0_capture_count,")
+        );
         assert!(!out1.as_str().contains("pat0_ranges"));
         assert!(!out1.as_str().contains("pat0_group_names"));
         assert!(!out1.as_str().contains("pat0_name_bytes"));

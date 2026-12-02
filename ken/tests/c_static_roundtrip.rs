@@ -2,6 +2,8 @@
 //! `compile_into` → `write_c_static` → C23 静的埋め込み → `clang -std=c23` リンク実行による
 //! 往復検証（結果・キャプチャ・反復・名前解決・残り予算・詳細診断の一致）を行う。
 
+#[path = "common/c23.rs"]
+mod c23;
 #[path = "spec_cases/parser.rs"]
 mod parser;
 
@@ -97,7 +99,7 @@ fn c_escape_str(s: &str) -> String {
 
 fn emit_c_bytes_decl(out: &mut String, name: &str, bytes: &[u8]) {
     if bytes.is_empty() {
-        writeln!(out, "    KenUtf8 {name} = {{ NULL, 0 }};").unwrap();
+        writeln!(out, "    KenUtf8 {name} = {{ nullptr, 0 }};").unwrap();
         return;
     }
     write!(out, "    static const uint8_t {name}_raw[] = {{").unwrap();
@@ -281,8 +283,8 @@ fn c_static_roundtrip_all_spec_cases() {
                     "    void* ws_buf = aligned_alloc(ws_align, (ws_size + ws_align - 1) / ws_align * ws_align);"
                 )
                 .unwrap();
-                writeln!(c_body, "    assert(ws_buf != NULL);").unwrap();
-                writeln!(c_body, "    KenWorkspace* ws = NULL;").unwrap();
+                writeln!(c_body, "    assert(ws_buf != nullptr);").unwrap();
+                writeln!(c_body, "    KenWorkspace* ws = nullptr;").unwrap();
                 writeln!(
                     c_body,
                     "    assert(ken_workspace_init(&{ident}, {}, ws_buf, ws_size, &ws, &err) == KEN_STATUS_MATCH);",
@@ -350,10 +352,16 @@ fn c_static_roundtrip_all_spec_cases() {
                         let cap_n = usize::from(prog.capture_count);
                         let mut caps = vec![Capture::none(); cap_n];
                         let res = captures(prog, ws, input_str, &mut budget, &mut caps);
-                        writeln!(c_body, "    KenCapture caps[{cap_n}] = {{0}};").unwrap();
                         writeln!(
                             c_body,
-                            "    KenStatus st = ken_captures(&{ident}, ws, inp, &b, caps, {cap_n}U, &err);"
+                            "    static_assert({ident}_capture_count == {cap_n}U);"
+                        )
+                        .unwrap();
+                        writeln!(c_body, "    KenCapture caps[{ident}_capture_count] = {{}};")
+                            .unwrap();
+                        writeln!(
+                            c_body,
+                            "    KenStatus st = ken_captures(&{ident}, ws, inp, &b, caps, {ident}_capture_count, &err);"
                         )
                         .unwrap();
                         match res {
@@ -386,16 +394,22 @@ fn c_static_roundtrip_all_spec_cases() {
                         let cap_n = usize::from(prog.capture_count);
                         let mut cursor = Cursor::new(prog, input_str);
                         let mut caps = vec![Capture::none(); cap_n];
-                        writeln!(c_body, "    KenCursor cur;").unwrap();
+                        writeln!(
+                            c_body,
+                            "    static_assert({ident}_capture_count == {cap_n}U);"
+                        )
+                        .unwrap();
+                        writeln!(c_body, "    KenCursor cur = {{}};").unwrap();
                         writeln!(c_body, "    ken_cursor_init(&cur, &{ident}, inp);").unwrap();
-                        writeln!(c_body, "    KenCapture caps[{cap_n}] = {{0}};").unwrap();
+                        writeln!(c_body, "    KenCapture caps[{ident}_capture_count] = {{}};")
+                            .unwrap();
                         writeln!(c_body, "    KenStatus st = KEN_STATUS_NO_MATCH;").unwrap();
                         loop {
                             match cursor.next(ws, &mut budget, &mut caps) {
                                 Ok(true) => {
                                     writeln!(
                                         c_body,
-                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {cap_n}U, &err);"
+                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {ident}_capture_count, &err);"
                                     )
                                     .unwrap();
                                     writeln!(c_body, "    assert(st == KEN_STATUS_MATCH);")
@@ -420,7 +434,7 @@ fn c_static_roundtrip_all_spec_cases() {
                                 Ok(false) => {
                                     writeln!(
                                         c_body,
-                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {cap_n}U, &err);"
+                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {ident}_capture_count, &err);"
                                     )
                                     .unwrap();
                                     writeln!(c_body, "    assert(st == KEN_STATUS_NO_MATCH);")
@@ -430,7 +444,7 @@ fn c_static_roundtrip_all_spec_cases() {
                                 Err(e) => {
                                     writeln!(
                                         c_body,
-                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {cap_n}U, &err);"
+                                        "    st = ken_cursor_next(&cur, ws, &b, caps, {ident}_capture_count, &err);"
                                     )
                                     .unwrap();
                                     emit_c_error_assert(&mut c_body, e);
@@ -494,11 +508,9 @@ int main(void) {{
     };
     let inc_path = root.join("ffi/include");
 
-    let cc_status = Command::new("clang")
-        .arg("-std=c23")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
+    let (cc, mut cc_cmd) = c23::c23_command();
+    let cc_status = cc_cmd
+        .arg("-Werror=vla")
         .arg("-I")
         .arg(&inc_path)
         .arg(&c_path)
@@ -506,10 +518,11 @@ int main(void) {{
         .arg("-o")
         .arg(&bin_path)
         .status()
-        .expect("run clang");
+        .unwrap_or_else(|e| panic!("run C compiler ({}): {e}", cc.to_string_lossy()));
     assert!(
         cc_status.success(),
-        "clang C23 link failed for generated static programs"
+        "C23 link failed for generated static programs (CC={})",
+        cc.to_string_lossy()
     );
 
     let run_status = Command::new(&bin_path)

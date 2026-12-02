@@ -1,6 +1,6 @@
 [package]
 name = "ken"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -8,3 +8,7 @@ license = "MIT OR Apache-2.0"
 
 [lib]
 crate-type = ["rlib"]
+
+[[bench]]
+name = "pikevm"
+harness = false
