@@ -235,8 +235,193 @@ int main(void) {
 }
 "#;
 
-#[test]
-fn c23_ffi_link_and_run() {
+const C23_ERROR_CASES_SRC: &str = r#"
+#include "ken.h"
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint8_t* test_alloc(void* ctx, size_t size, size_t align) {
+    (void)ctx;
+    if (size == 0) return NULL;
+    size_t a = align < sizeof(void*) ? sizeof(void*) : align;
+    size_t padded = (size + a - 1) / a * a;
+    return (uint8_t*)aligned_alloc(a, padded);
+}
+
+static void test_dealloc(void* ctx, uint8_t* ptr, size_t size, size_t align) {
+    (void)ctx;
+    (void)size;
+    (void)align;
+    free(ptr);
+}
+
+static uint8_t* null_alloc(void* ctx, size_t size, size_t align) {
+    (void)ctx;
+    (void)size;
+    (void)align;
+    return NULL;
+}
+
+int main(void) {
+    KenError err = {0};
+    KenBudget b = { 100000 };
+    KenAllocator good_alloc = { NULL, test_alloc, test_dealloc };
+    KenAllocator oom_alloc = { NULL, null_alloc, test_dealloc };
+    KenAllocator empty_alloc = { NULL, NULL, NULL };
+
+    /* 1. NULL 引数 & out_err == NULL */
+    KenUtf8 u = {0};
+    assert(ken_utf8_validate((const uint8_t*)"a", 1, NULL, &u, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(ken_utf8_validate((const uint8_t*)"a", 1, &b, NULL, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_utf8_validate(NULL, 1, &b, &u, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+
+    assert(ken_program_validate(NULL, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(ken_program_validate(NULL, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_workspace_size(NULL, false) == 0);
+
+    KenUtf8 pat = { (const uint8_t*)"(a+)(b)?", 8 };
+    KenCompiledProgram compiled = {0};
+    KenCompileLimits lim = ken_compile_limits_default();
+    assert(ken_compile(pat, lim, NULL, &good_alloc, &good_alloc, &compiled, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_compile(pat, lim, &b, NULL, &good_alloc, &compiled, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_compile(pat, lim, &b, &good_alloc, NULL, &compiled, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_compile(pat, lim, &b, &good_alloc, &good_alloc, NULL, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_compile(pat, lim, &b, &empty_alloc, &good_alloc, &compiled, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_compile(pat, lim, &b, &good_alloc, &empty_alloc, &compiled, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    /* 2. OutOfMemory (scratch_alloc / out_alloc) */
+    assert(ken_compile(pat, lim, &b, &good_alloc, &oom_alloc, &compiled, &err) == KEN_STATUS_OUT_OF_MEMORY);
+    assert(strcmp(err.rule_id, "api.allocator") == 0);
+    assert(err.message != NULL && strlen(err.message) > 0);
+    assert(ken_compile(pat, lim, &b, &oom_alloc, &good_alloc, &compiled, &err) == KEN_STATUS_OUT_OF_MEMORY);
+    assert(strcmp(err.rule_id, "api.allocator") == 0);
+    assert(ken_compile(pat, lim, &b, &oom_alloc, &good_alloc, &compiled, NULL) == KEN_STATUS_OUT_OF_MEMORY);
+
+    /* 正常コンパイルして以降の異常系テストに使う */
+    b.remaining = 100000;
+    assert(ken_compile(pat, lim, &b, &good_alloc, &good_alloc, &compiled, &err) == KEN_STATUS_MATCH);
+    assert(compiled.program.capture_count == 3);
+
+    /* 3. Workspace のアラインメント違反・サイズ不足・NULL */
+    size_t ws_size_nocap = ken_workspace_size(&compiled.program, false);
+    size_t ws_size_cap = ken_workspace_size(&compiled.program, true);
+    size_t ws_align = ken_workspace_align();
+    assert(ws_size_nocap > 0 && ws_size_cap > 0 && ws_align >= 2);
+    size_t raw_len = ((ws_size_cap + ws_align * 2) / ws_align) * ws_align;
+    uint8_t* raw_buf = (uint8_t*)aligned_alloc(ws_align, raw_len);
+    assert(raw_buf != NULL);
+
+    KenWorkspace* ws_bad = NULL;
+    assert(ken_workspace_init(&compiled.program, true, NULL, ws_size_cap, &ws_bad, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(ken_workspace_init(&compiled.program, true, raw_buf, ws_size_cap, NULL, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_workspace_init(&compiled.program, true, raw_buf + 1, ws_size_cap, &ws_bad, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(ken_workspace_init(&compiled.program, true, raw_buf, ws_size_cap - 1, &ws_bad, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+
+    /* 4. キャプチャ非対応 Workspace と cap_len < capture_count */
+    KenWorkspace* ws_nocap = NULL;
+    assert(ken_workspace_init(&compiled.program, false, raw_buf, ws_size_nocap, &ws_nocap, &err) == KEN_STATUS_MATCH);
+    KenUtf8 text = { (const uint8_t*)"aab", 3 };
+    KenCapture caps3[3] = {0};
+    b.remaining = 100000;
+    assert(ken_captures(&compiled.program, ws_nocap, text, &b, caps3, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(strcmp(err.message, "workspace not initialized for captures") == 0);
+    assert(ken_captures(&compiled.program, ws_nocap, text, &b, caps3, 3, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+
+    KenWorkspace* ws_cap = NULL;
+    assert(ken_workspace_init(&compiled.program, true, raw_buf, ws_size_cap, &ws_cap, &err) == KEN_STATUS_MATCH);
+    KenCapture caps1[1] = {0};
+    assert(ken_captures(&compiled.program, ws_cap, text, &b, caps1, 1, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+
+    KenCursor cur = {0};
+    ken_cursor_init(NULL, &compiled.program, text);
+    ken_cursor_init(&cur, &compiled.program, text);
+    assert(ken_cursor_next(NULL, ws_cap, &b, caps3, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_cursor_next(&cur, NULL, &b, caps3, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_cursor_next(&cur, ws_cap, NULL, caps3, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_cursor_next(&cur, ws_cap, &b, NULL, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_cursor_next(&cur, ws_cap, &b, caps1, 1, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    assert(ken_cursor_next(&cur, ws_cap, &b, caps1, 0, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+
+    /* 5. 検索系 NULL 引数・不正 KenUtf8・ken_group_index NULL */
+    KenSpan sp = {0, 0};
+    KenUtf8 bad_u = { NULL, 3 };
+    assert(ken_is_match(&compiled.program, NULL, text, &b, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_is_match(&compiled.program, ws_cap, text, NULL, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_is_match(&compiled.program, ws_cap, bad_u, &b, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_full_match(&compiled.program, ws_cap, bad_u, &b, NULL) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_find(&compiled.program, ws_cap, text, &b, NULL, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_captures(&compiled.program, ws_cap, text, &b, NULL, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    uint16_t gidx = 0;
+    assert(ken_group_index(NULL, (const uint8_t*)"a", 1, &gidx) == false);
+    assert(ken_group_index(&compiled.program, (const uint8_t*)"a", 1, NULL) == false);
+    assert(ken_group_index(&compiled.program, NULL, 1, &gidx) == false);
+
+    /* 6. 不正 KenProgram（inst_count==0 / JUMP 範囲外 / CLASS 範囲外） */
+    KenProgram empty_prog = {0};
+    assert(ken_program_validate(&empty_prog, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(ken_is_match(&empty_prog, ws_cap, text, &b, &err) == KEN_STATUS_INVALID_ARGUMENT);
+
+    static const KenInst bad_jump_insts[] = {
+        { KEN_OP_JUMP, 0, 0, 999U },
+        { KEN_OP_MATCH, 0, 0, 0U },
+    };
+    KenProgram bad_jump_prog = { bad_jump_insts, 2, NULL, 0, NULL, 0, NULL, 0, 1 };
+    assert(ken_program_validate(&bad_jump_prog, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "prog.invariants") == 0);
+    b.remaining = 10000;
+    assert(ken_is_match(&bad_jump_prog, ws_cap, text, &b, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "prog.invariants") == 0);
+
+    static const KenInst bad_class_insts[] = {
+        { KEN_OP_CLASS, 0, 10, 0U },
+        { KEN_OP_MATCH, 0, 0, 0U },
+    };
+    KenProgram bad_class_prog = { bad_class_insts, 2, NULL, 0, NULL, 0, NULL, 0, 1 };
+    assert(ken_program_validate(&bad_class_prog, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    b.remaining = 10000;
+    assert(ken_find(&bad_class_prog, ws_cap, text, &b, &sp, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "prog.invariants") == 0);
+
+    /* 7. BudgetExceeded（予算 0 での各 API） */
+    KenBudget zero = { 0 };
+    assert(ken_utf8_validate((const uint8_t*)"abc", 3, &zero, &u, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    assert(ken_compile(pat, lim, &zero, &good_alloc, &good_alloc, &compiled, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    assert(ken_is_match(&compiled.program, ws_cap, text, &zero, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    assert(ken_full_match(&compiled.program, ws_cap, text, &zero, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    assert(ken_find(&compiled.program, ws_cap, text, &zero, &sp, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    assert(ken_captures(&compiled.program, ws_cap, text, &zero, caps3, 3, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+    ken_cursor_init(&cur, &compiled.program, text);
+    assert(ken_cursor_next(&cur, ws_cap, &zero, caps3, 3, &err) == KEN_STATUS_BUDGET_EXCEEDED);
+    assert(strcmp(err.rule_id, "budget.model") == 0);
+
+    /* 8. destroy の NULL 安全性 */
+    ken_compiled_program_destroy(NULL, &good_alloc);
+    ken_compiled_program_destroy(&compiled, NULL);
+    ken_compiled_program_destroy(&compiled, &good_alloc);
+    free(raw_buf);
+    return 0;
+}
+"#;
+
+fn run_c23_source(tag: &str, src: &str) {
     let root = repo_root();
     // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ken-ffi から生成してリンク検証する
     let is_release = !cfg!(debug_assertions);
@@ -255,13 +440,13 @@ fn c23_ffi_link_and_run() {
         .expect("run cargo build --locked -p ken-ffi");
     assert!(status.success(), "cargo build for ken-ffi failed");
 
-    let tmp_dir = std::env::temp_dir().join(format!("ken_c23_test_{}", std::process::id()));
+    let tmp_dir = std::env::temp_dir().join(format!("ken_c23_{tag}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).expect("create temp dir");
 
     let c_path = tmp_dir.join("test_ken.c");
     let bin_path = tmp_dir.join("test_ken");
-    fs::write(&c_path, C23_TEST_SRC).expect("write C23 test source");
+    fs::write(&c_path, src).expect("write C23 test source");
 
     let lib_path = if is_release {
         root.join("target/release/libken.a")
@@ -283,11 +468,21 @@ fn c23_ffi_link_and_run() {
         .arg(&bin_path)
         .status()
         .expect("run clang");
-    assert!(cc_status.success(), "clang C23 link failed");
+    assert!(cc_status.success(), "clang C23 link failed ({tag})");
 
     let run_status = Command::new(&bin_path).status().expect("run C23 binary");
     let _ = fs::remove_dir_all(&tmp_dir);
-    assert!(run_status.success(), "C23 test binary failed");
+    assert!(run_status.success(), "C23 test binary failed ({tag})");
+}
+
+#[test]
+fn c23_ffi_link_and_run() {
+    run_c23_source("link", C23_TEST_SRC);
+}
+
+#[test]
+fn c23_ffi_error_cases() {
+    run_c23_source("errors", C23_ERROR_CASES_SRC);
 }
 
 #[test]
