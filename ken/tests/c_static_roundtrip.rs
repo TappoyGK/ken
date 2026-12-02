@@ -2,6 +2,8 @@
 //! `compile_into` → `write_c_static` → C23 静的埋め込み → `clang -std=c23` リンク実行による
 //! 往復検証（結果・キャプチャ・反復・名前解決・残り予算・詳細診断の一致）を行う。
 
+#[path = "common/c23.rs"]
+mod c23;
 #[path = "spec_cases/parser.rs"]
 mod parser;
 
@@ -506,11 +508,8 @@ int main(void) {{
     };
     let inc_path = root.join("ffi/include");
 
-    let cc_status = Command::new("clang")
-        .arg("-std=c23")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
+    let (cc, mut cc_cmd) = c23::c23_command();
+    let cc_status = cc_cmd
         .arg("-Werror=vla")
         .arg("-I")
         .arg(&inc_path)
@@ -519,10 +518,11 @@ int main(void) {{
         .arg("-o")
         .arg(&bin_path)
         .status()
-        .expect("run clang");
+        .unwrap_or_else(|e| panic!("run C compiler ({}): {e}", cc.to_string_lossy()));
     assert!(
         cc_status.success(),
-        "clang C23 link failed for generated static programs"
+        "C23 link failed for generated static programs (CC={})",
+        cc.to_string_lossy()
     );
 
     let run_status = Command::new(&bin_path)
