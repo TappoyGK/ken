@@ -1,9 +1,10 @@
 //! PikeVM 実行ループおよび ε 閉包展開（`[match.*]`・`[capture.*]`）。
 
 use crate::types::{
-    Budget, Capture, ErrorKind, KEN_ASSERT_END, KEN_ASSERT_START, KEN_CLASS_NEGATED, KEN_OP_ANY,
-    KEN_OP_ASSERT, KEN_OP_CHAR, KEN_OP_CLASS, KEN_OP_JUMP, KEN_OP_MATCH, KEN_OP_SAVE, KEN_OP_SPLIT,
-    KEN_SPLIT_ALT_FIRST, KenError, KenRange, ProgramRef,
+    Budget, Capture, ErrorKind, KEN_ASSERT_END, KEN_ASSERT_LINE_END, KEN_ASSERT_LINE_START,
+    KEN_ASSERT_START, KEN_CLASS_NEGATED, KEN_OP_ANY, KEN_OP_ASSERT, KEN_OP_CHAR, KEN_OP_CLASS,
+    KEN_OP_JUMP, KEN_OP_MATCH, KEN_OP_SAVE, KEN_OP_SPLIT, KEN_SPLIT_ALT_FIRST, KenError, KenRange,
+    ProgramRef,
 };
 use crate::utf8::decode_valid_scalar;
 
@@ -98,7 +99,7 @@ pub(crate) fn exec_match_bool(
                 prog,
                 0,
                 pos,
-                bytes.len(),
+                bytes,
                 budget,
                 gen_id,
                 visited,
@@ -160,7 +161,7 @@ pub(crate) fn exec_match_bool(
                     prog,
                     (pc + 1) as u32,
                     pos + char_len,
-                    bytes.len(),
+                    bytes,
                     budget,
                     gen_id,
                     visited,
@@ -357,7 +358,7 @@ fn exec_search_inner<const WANT_CAPTURES: bool>(
                 prog,
                 0,
                 pos,
-                bytes.len(),
+                bytes,
                 slot_count,
                 budget,
                 gen_id,
@@ -439,7 +440,7 @@ fn exec_search_inner<const WANT_CAPTURES: bool>(
                     prog,
                     (pc + 1) as u32,
                     pos + char_len,
-                    bytes.len(),
+                    bytes,
                     slot_count,
                     budget,
                     gen_id,
@@ -550,7 +551,7 @@ fn add_epsilon_closure_bool(
     prog: ProgramRef<'_>,
     start_pc: u32,
     pos: usize,
-    input_len: usize,
+    bytes: &[u8],
     budget: &mut Budget,
     gen_id: u32,
     visited: &mut [u32],
@@ -611,7 +612,9 @@ fn add_epsilon_closure_bool(
                     }
                     let ok = match inst.flags {
                         KEN_ASSERT_START => pos == 0,
-                        KEN_ASSERT_END => pos == input_len,
+                        KEN_ASSERT_END => pos == bytes.len(),
+                        KEN_ASSERT_LINE_START => pos == 0 || bytes[pos - 1] == b'\n',
+                        KEN_ASSERT_LINE_END => pos == bytes.len() || bytes[pos] == b'\n',
                         _ => return Err(invalid_prog_err()),
                     };
                     if ok {
@@ -658,7 +661,7 @@ fn add_epsilon_closure<const WANT_CAPTURES: bool>(
     prog: ProgramRef<'_>,
     start_pc: u32,
     pos: usize,
-    input_len: usize,
+    bytes: &[u8],
     slot_count: usize,
     budget: &mut Budget,
     gen_id: u32,
@@ -741,7 +744,9 @@ fn add_epsilon_closure<const WANT_CAPTURES: bool>(
                     }
                     let ok = match inst.flags {
                         KEN_ASSERT_START => pos == 0,
-                        KEN_ASSERT_END => pos == input_len,
+                        KEN_ASSERT_END => pos == bytes.len(),
+                        KEN_ASSERT_LINE_START => pos == 0 || bytes[pos - 1] == b'\n',
+                        KEN_ASSERT_LINE_END => pos == bytes.len() || bytes[pos] == b'\n',
                         _ => return Err(invalid_prog_err()),
                     };
                     if ok {

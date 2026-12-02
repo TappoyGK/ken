@@ -7,8 +7,8 @@
 | 分野 | ファイル | 接頭辞 | 件数 |
 |---|---|---|---|
 | UTF-8 契約 | [utf8.md](spec-cases/utf8.md) | `utf8` | 7 |
-| エスケープと構文 | [syntax.md](spec-cases/syntax.md) | `syntax` | 10 |
-| 一致・キャプチャ・反復 | [match.md](spec-cases/match.md) | `match` | 9 |
+| エスケープと構文 | [syntax.md](spec-cases/syntax.md) | `syntax` | 18 |
+| 一致・キャプチャ・反復 | [match.md](spec-cases/match.md) | `match` | 14 |
 | 資源制限と予算 | [limit.md](spec-cases/limit.md) | `limit` | 2 |
 
 ## 書式

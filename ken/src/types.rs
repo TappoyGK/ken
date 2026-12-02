@@ -36,6 +36,10 @@ pub const KEN_SPLIT_ALT_FIRST: u8 = 1;
 pub const KEN_ASSERT_START: u8 = 0;
 /// `KEN_OP_ASSERT` の入力末尾（`$`）フラグ。
 pub const KEN_ASSERT_END: u8 = 1;
+/// `KEN_OP_ASSERT` の行頭（`(?m:^)`）フラグ。
+pub const KEN_ASSERT_LINE_START: u8 = 2;
+/// `KEN_OP_ASSERT` の行末（`(?m:$)`）フラグ。
+pub const KEN_ASSERT_LINE_END: u8 = 3;
 
 /// 固定幅 8 バイトの NFA 命令（`[prog.inst]`）。
 #[repr(C)]
