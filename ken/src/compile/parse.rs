@@ -1,0 +1,583 @@
+//! 非再帰パターンパーサ（エスケープ・量指定子・グループ・連結・選択）。
+//!
+//! 構文規則は `docs/spec.md` §2・§3 に従う。
+
+use crate::types::{
+    Budget, CompileLimits, ErrorKind, KEN_ASSERT_END, KEN_ASSERT_START, KenError, KenGroupName,
+};
+use crate::utf8::decode_valid_scalar;
+
+use super::class::parse_char_class;
+use super::{GroupFrame, Node, Scratch, push_node};
+
+pub(super) fn parse_pattern(
+    bytes: &[u8],
+    limits: CompileLimits,
+    budget: &mut Budget,
+    capture_count: &mut u16,
+    s: &mut Scratch<'_>,
+) -> Result<u32, KenError> {
+    let mut pos = 0usize;
+    let root_branches_base = 0usize;
+    let root_items_base = 0usize;
+
+    while pos < bytes.len() {
+        let b = bytes[pos];
+        match b {
+            b'(' => {
+                let open_pos = pos;
+                let depth = s.frames.len() as u32 + 1;
+                if depth > limits.max_depth {
+                    return Err(KenError::new(
+                        ErrorKind::LimitExceeded,
+                        "limit.compile",
+                        Some(open_pos),
+                        "maximum group nesting depth exceeded",
+                    ));
+                }
+                pos += 1;
+                let capture_index = if pos < bytes.len() && bytes[pos] == b'?' {
+                    pos += 1;
+                    if pos >= bytes.len() {
+                        return Err(KenError::new(
+                            ErrorKind::SyntaxError,
+                            "syntax.group",
+                            Some(open_pos),
+                            "unterminated group header",
+                        ));
+                    }
+                    match bytes[pos] {
+                        b':' => {
+                            pos += 1;
+                            None
+                        }
+                        b'<' => {
+                            pos += 1;
+                            let name_start = pos;
+                            while pos < bytes.len() && bytes[pos] != b'>' {
+                                pos += 1;
+                            }
+                            if pos >= bytes.len() {
+                                return Err(KenError::new(
+                                    ErrorKind::SyntaxError,
+                                    "syntax.group",
+                                    Some(open_pos),
+                                    "unterminated named capture group",
+                                ));
+                            }
+                            let name_bytes = &bytes[name_start..pos];
+                            pos += 1; // '>' を消費
+                            validate_group_name(name_bytes, open_pos, limits.max_name_len)?;
+                            // 重複名検査（最大 max_captures 件、2 つ目の開き括弧位置を報告）
+                            for existing in s.group_names.as_slice() {
+                                let off = existing.name_offset as usize;
+                                let len = existing.name_len as usize;
+                                if &s.name_bytes.as_slice()[off..off + len] == name_bytes {
+                                    return Err(KenError::new(
+                                        ErrorKind::SyntaxError,
+                                        "syntax.group",
+                                        Some(open_pos),
+                                        "duplicate capture group name",
+                                    ));
+                                }
+                            }
+                            let idx = alloc_capture_index(capture_count, limits, open_pos)?;
+                            let name_offset = s.name_bytes.len() as u32;
+                            s.name_bytes.extend_from_slice(s.alloc, name_bytes)?;
+                            s.group_names.push(
+                                s.alloc,
+                                KenGroupName {
+                                    name_offset,
+                                    name_len: name_bytes.len() as u16,
+                                    group_index: idx,
+                                },
+                            )?;
+                            Some(idx)
+                        }
+                        _ => {
+                            return Err(KenError::new(
+                                ErrorKind::SyntaxError,
+                                "syntax.group",
+                                Some(open_pos),
+                                "unsupported group construct",
+                            ));
+                        }
+                    }
+                } else {
+                    Some(alloc_capture_index(capture_count, limits, open_pos)?)
+                };
+
+                let frame = GroupFrame {
+                    open_pos,
+                    capture_index,
+                    items_base: s.item_stack.len(),
+                    branches_base: s.branch_stack.len(),
+                };
+                s.frames.push(s.alloc, frame)?;
+            }
+            b')' => {
+                let Some(frame) = s.frames.pop() else {
+                    return Err(KenError::new(
+                        ErrorKind::SyntaxError,
+                        "syntax.unmatched-delim",
+                        Some(pos),
+                        "unmatched closing parenthesis",
+                    ));
+                };
+                pos += 1;
+                let branch_node = finish_concat(frame.items_base, s)?;
+                s.branch_stack.push(s.alloc, branch_node)?;
+                let alt_node = finish_alt(frame.branches_base, s)?;
+                let group_node = push_node(
+                    s,
+                    Node::Group {
+                        child: alt_node,
+                        capture_index: frame.capture_index,
+                    },
+                )?;
+                s.item_stack.push(s.alloc, group_node)?;
+            }
+            b'|' => {
+                pos += 1;
+                let items_base = s.frames.last().map_or(root_items_base, |f| f.items_base);
+                let branch_node = finish_concat(items_base, s)?;
+                s.branch_stack.push(s.alloc, branch_node)?;
+            }
+            b'^' => {
+                pos += 1;
+                let n = push_node(s, Node::Anchor(KEN_ASSERT_START))?;
+                s.item_stack.push(s.alloc, n)?;
+            }
+            b'$' => {
+                pos += 1;
+                let n = push_node(s, Node::Anchor(KEN_ASSERT_END))?;
+                s.item_stack.push(s.alloc, n)?;
+            }
+            b'.' => {
+                pos += 1;
+                let n = push_node(s, Node::Any)?;
+                s.item_stack.push(s.alloc, n)?;
+            }
+            b'[' => {
+                let node = parse_char_class(bytes, &mut pos, limits, budget, s)?;
+                s.item_stack.push(s.alloc, node)?;
+            }
+            b']' | b'}' => {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(pos),
+                    "unmatched closing delimiter",
+                ));
+            }
+            b'*' | b'+' | b'?' | b'{' => {
+                let q_pos = pos;
+                let items_base = s.frames.last().map_or(root_items_base, |f| f.items_base);
+                if s.item_stack.len() <= items_base {
+                    return Err(KenError::new(
+                        ErrorKind::SyntaxError,
+                        "syntax.quantifier",
+                        Some(q_pos),
+                        "quantifier has nothing to repeat",
+                    ));
+                }
+                let target_id = s.item_stack.pop().unwrap();
+                match s.nodes.as_slice()[target_id as usize] {
+                    Node::Anchor(_) | Node::Repeat { .. } => {
+                        return Err(KenError::new(
+                            ErrorKind::SyntaxError,
+                            "syntax.quantifier",
+                            Some(q_pos),
+                            "quantifier cannot apply to anchor or another quantifier",
+                        ));
+                    }
+                    _ => {}
+                }
+                let (min, max) = parse_quantifier_bounds(bytes, &mut pos)?;
+                let greedy = if pos < bytes.len() && bytes[pos] == b'?' {
+                    pos += 1;
+                    false
+                } else {
+                    true
+                };
+                let rep = push_node(
+                    s,
+                    Node::Repeat {
+                        child: target_id,
+                        min,
+                        max,
+                        greedy,
+                    },
+                )?;
+                s.item_stack.push(s.alloc, rep)?;
+            }
+            b'\\' => {
+                let cp = parse_escape(bytes, &mut pos)?;
+                let n = push_node(s, Node::Char(cp))?;
+                s.item_stack.push(s.alloc, n)?;
+            }
+            _ => {
+                let (cp, len) = decode_valid_scalar(&bytes[pos..]);
+                pos += len;
+                let n = push_node(s, Node::Char(cp))?;
+                s.item_stack.push(s.alloc, n)?;
+            }
+        }
+    }
+
+    if let Some(unclosed) = s.frames.last() {
+        return Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "syntax.unmatched-delim",
+            Some(unclosed.open_pos),
+            "unclosed parenthesis",
+        ));
+    }
+
+    // ルートの最終連結・選択を確定
+    let last_branch = finish_concat(root_items_base, s)?;
+    s.branch_stack.push(s.alloc, last_branch)?;
+    finish_alt(root_branches_base, s)
+}
+
+fn alloc_capture_index(
+    capture_count: &mut u16,
+    limits: CompileLimits,
+    pos: usize,
+) -> Result<u16, KenError> {
+    if *capture_count >= limits.max_captures {
+        return Err(KenError::new(
+            ErrorKind::LimitExceeded,
+            "limit.compile",
+            Some(pos),
+            "maximum capture group count exceeded",
+        ));
+    }
+    let idx = *capture_count;
+    *capture_count += 1;
+    Ok(idx)
+}
+
+fn validate_group_name(name: &[u8], open_pos: usize, max_len: u16) -> Result<(), KenError> {
+    if name.is_empty() {
+        return Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "syntax.group",
+            Some(open_pos),
+            "empty capture group name",
+        ));
+    }
+    if name.len() > max_len as usize {
+        return Err(KenError::new(
+            ErrorKind::LimitExceeded,
+            "limit.compile",
+            Some(open_pos),
+            "capture group name exceeds maximum length",
+        ));
+    }
+    let first = name[0];
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "syntax.group",
+            Some(open_pos),
+            "invalid capture group name start",
+        ));
+    }
+    for &b in &name[1..] {
+        if !(b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(KenError::new(
+                ErrorKind::SyntaxError,
+                "syntax.group",
+                Some(open_pos),
+                "invalid character in capture group name",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenError> {
+    let esc_pos = *pos;
+    *pos += 1; // '\' を消費
+    if *pos >= bytes.len() {
+        return Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "escape.unknown",
+            Some(esc_pos),
+            "trailing backslash at end of pattern",
+        ));
+    }
+    let b = bytes[*pos];
+    *pos += 1;
+    match b {
+        b'0' => Ok(0x0000),
+        b'n' => Ok(0x000A),
+        b'r' => Ok(0x000D),
+        b't' => Ok(0x0009),
+        b'\\' => Ok(u32::from(b'\\')),
+        b'u' => {
+            if *pos >= bytes.len() || bytes[*pos] != b'{' {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "escape.common",
+                    Some(esc_pos),
+                    "expected '{' after \\u",
+                ));
+            }
+            *pos += 1; // '{' を消費
+            let hex_start = *pos;
+            let mut val: u32 = 0;
+            let mut digits: usize = 0;
+            while *pos < bytes.len() && bytes[*pos] != b'}' {
+                let d = bytes[*pos];
+                let nib = match d {
+                    b'0'..=b'9' => u32::from(d - b'0'),
+                    b'a'..=b'f' => u32::from(d - b'a' + 10),
+                    b'A'..=b'F' => u32::from(d - b'A' + 10),
+                    _ => {
+                        return Err(KenError::new(
+                            ErrorKind::SyntaxError,
+                            "escape.common",
+                            Some(esc_pos),
+                            "invalid hex digit in \\u{...}",
+                        ));
+                    }
+                };
+                digits += 1;
+                if digits > 6 {
+                    return Err(KenError::new(
+                        ErrorKind::SyntaxError,
+                        "escape.common",
+                        Some(esc_pos),
+                        "too many hex digits in \\u{...}",
+                    ));
+                }
+                val = (val << 4) | nib;
+                *pos += 1;
+            }
+            if *pos >= bytes.len() || *pos == hex_start {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "escape.common",
+                    Some(esc_pos),
+                    "empty or unterminated \\u{...} escape",
+                ));
+            }
+            *pos += 1; // '}' を消費
+            if val > 0x10FFFF || (0xD800..=0xDFFF).contains(&val) {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "escape.common",
+                    Some(esc_pos),
+                    "Unicode scalar value out of range in \\u{...}",
+                ));
+            }
+            Ok(val)
+        }
+        b'.' | b'^' | b'$' | b'|' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'*' | b'+'
+        | b'?' | b'-' | b'"' => Ok(u32::from(b)),
+        _ => Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "escape.unknown",
+            Some(esc_pos),
+            "unknown escape sequence",
+        )),
+    }
+}
+
+fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option<u32>), KenError> {
+    let q_pos = *pos;
+    let b = bytes[*pos];
+    *pos += 1;
+    match b {
+        b'*' => Ok((0, None)),
+        b'+' => Ok((1, None)),
+        b'?' => Ok((0, Some(1))),
+        b'{' => {
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
+            let min = parse_u32_digits(bytes, pos, q_pos)?;
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
+            if bytes[*pos] == b'}' {
+                *pos += 1;
+                return Ok((min, Some(min)));
+            }
+            if bytes[*pos] != b',' {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.quantifier",
+                    Some(q_pos),
+                    "invalid character in quantifier brace",
+                ));
+            }
+            *pos += 1; // ',' を消費
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
+            if bytes[*pos] == b'}' {
+                *pos += 1;
+                return Ok((min, None));
+            }
+            let max = parse_u32_digits(bytes, pos, q_pos)?;
+            if *pos >= bytes.len() {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.unmatched-delim",
+                    Some(q_pos),
+                    "unclosed quantifier brace",
+                ));
+            }
+            if bytes[*pos] != b'}' {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.quantifier",
+                    Some(q_pos),
+                    "expected '}' in quantifier",
+                ));
+            }
+            *pos += 1;
+            if min > max {
+                return Err(KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.quantifier",
+                    Some(q_pos),
+                    "quantifier minimum exceeds maximum",
+                ));
+            }
+            Ok((min, Some(max)))
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn parse_u32_digits(bytes: &[u8], pos: &mut usize, q_pos: usize) -> Result<u32, KenError> {
+    let start = *pos;
+    let mut val: u32 = 0;
+    while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
+        let d = u32::from(bytes[*pos] - b'0');
+        val = val
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(d))
+            .ok_or_else(|| {
+                KenError::new(
+                    ErrorKind::SyntaxError,
+                    "syntax.quantifier",
+                    Some(q_pos),
+                    "quantifier bound overflow",
+                )
+            })?;
+        *pos += 1;
+    }
+    if *pos == start {
+        return Err(KenError::new(
+            ErrorKind::SyntaxError,
+            "syntax.quantifier",
+            Some(q_pos),
+            "expected digits in quantifier",
+        ));
+    }
+    Ok(val)
+}
+
+pub(super) fn sort_and_check_group_names(s: &mut Scratch<'_>) -> Result<(), KenError> {
+    let n = s.group_names.len();
+    if n < 2 {
+        return Ok(());
+    }
+    // 名前数は最大 max_captures（既定 64）のため挿入ソートで十分かつ決定的
+    let bytes = s.name_bytes.as_slice();
+    let names = s.group_names.as_mut_slice();
+    for i in 1..n {
+        let key = names[i];
+        let key_slice =
+            &bytes[key.name_offset as usize..key.name_offset as usize + key.name_len as usize];
+        let mut j = i;
+        while j > 0 {
+            let prev = names[j - 1];
+            let prev_slice = &bytes
+                [prev.name_offset as usize..prev.name_offset as usize + prev.name_len as usize];
+            match prev_slice.cmp(key_slice) {
+                core::cmp::Ordering::Greater => {
+                    names[j] = prev;
+                    j -= 1;
+                }
+                core::cmp::Ordering::Equal => {
+                    return Err(KenError::new(
+                        ErrorKind::SyntaxError,
+                        "syntax.group",
+                        None,
+                        "duplicate capture group name",
+                    ));
+                }
+                core::cmp::Ordering::Less => break,
+            }
+        }
+        names[j] = key;
+    }
+    Ok(())
+}
+
+fn finish_concat(items_base: usize, s: &mut Scratch<'_>) -> Result<u32, KenError> {
+    let count = s.item_stack.len() - items_base;
+    if count == 0 {
+        return push_node(s, Node::Empty);
+    }
+    if count == 1 {
+        return Ok(s.item_stack.pop().unwrap());
+    }
+    let start = s.child_ids.len() as u32;
+    for i in items_base..s.item_stack.len() {
+        let id = s.item_stack.as_slice()[i];
+        s.child_ids.push(s.alloc, id)?;
+    }
+    s.item_stack.truncate(items_base);
+    push_node(
+        s,
+        Node::Concat {
+            start,
+            len: count as u32,
+        },
+    )
+}
+
+fn finish_alt(branches_base: usize, s: &mut Scratch<'_>) -> Result<u32, KenError> {
+    let count = s.branch_stack.len() - branches_base;
+    if count == 0 {
+        return push_node(s, Node::Empty);
+    }
+    if count == 1 {
+        return Ok(s.branch_stack.pop().unwrap());
+    }
+    let start = s.child_ids.len() as u32;
+    for i in branches_base..s.branch_stack.len() {
+        let id = s.branch_stack.as_slice()[i];
+        s.child_ids.push(s.alloc, id)?;
+    }
+    s.branch_stack.truncate(branches_base);
+    push_node(
+        s,
+        Node::Alt {
+            start,
+            len: count as u32,
+        },
+    )
+}

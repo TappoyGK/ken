@@ -1,0 +1,17 @@
+[package]
+name = "ken-ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "ken"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+doc = false
+
+[dependencies]
+ken = { path = "../ken" }
