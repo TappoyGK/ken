@@ -17,7 +17,7 @@ pub use search::{
 };
 
 /// C23 FFI 状態コード（`docs/api.md` §3.1）。
-#[repr(C)]
+#[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KenStatus {
     Match = 0,
@@ -29,6 +29,8 @@ pub enum KenStatus {
     OutOfMemory = 6,
     InvalidArgument = 7,
 }
+
+const _: () = assert!(core::mem::size_of::<KenStatus>() == 4);
 
 /// C23 FFI 診断エラー構造体（`docs/api.md` §3.1）。
 #[repr(C)]

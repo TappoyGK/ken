@@ -8,24 +8,34 @@
 extern "C" {
 #endif
 
-/* 命令コード（docs/program-format.md） */
-#define KEN_OP_CHAR   0u
-#define KEN_OP_ANY    1u
-#define KEN_OP_CLASS  2u
-#define KEN_OP_SPLIT  3u
-#define KEN_OP_JUMP   4u
-#define KEN_OP_SAVE   5u
-#define KEN_OP_ASSERT 6u
-#define KEN_OP_MATCH  7u
+/* 命令コードおよびフラグ（docs/program-format.md） */
+enum : uint8_t {
+    KEN_OP_CHAR   = 0,
+    KEN_OP_ANY    = 1,
+    KEN_OP_CLASS  = 2,
+    KEN_OP_SPLIT  = 3,
+    KEN_OP_JUMP   = 4,
+    KEN_OP_SAVE   = 5,
+    KEN_OP_ASSERT = 6,
+    KEN_OP_MATCH  = 7,
+};
 
-#define KEN_CLASS_POSITIVE   0u
-#define KEN_CLASS_NEGATED    1u
-#define KEN_SPLIT_NEXT_FIRST 0u
-#define KEN_SPLIT_ALT_FIRST  1u
-#define KEN_ASSERT_START     0u
-#define KEN_ASSERT_END       1u
+enum : uint8_t {
+    KEN_CLASS_POSITIVE = 0,
+    KEN_CLASS_NEGATED  = 1,
+};
 
-typedef enum KenStatus {
+enum : uint8_t {
+    KEN_SPLIT_NEXT_FIRST = 0,
+    KEN_SPLIT_ALT_FIRST  = 1,
+};
+
+enum : uint8_t {
+    KEN_ASSERT_START = 0,
+    KEN_ASSERT_END   = 1,
+};
+
+typedef enum KenStatus : int32_t {
     KEN_STATUS_MATCH            = 0,
     KEN_STATUS_NO_MATCH         = 1,
     KEN_STATUS_SYNTAX_ERROR     = 2,
@@ -35,6 +45,8 @@ typedef enum KenStatus {
     KEN_STATUS_OUT_OF_MEMORY    = 6,
     KEN_STATUS_INVALID_ARGUMENT = 7,
 } KenStatus;
+
+static_assert(sizeof(KenStatus) == 4);
 
 typedef struct KenError {
     KenStatus   status;
@@ -100,6 +112,13 @@ typedef struct KenGroupName {
     uint16_t group_index;
 } KenGroupName;
 
+static_assert(sizeof(KenInst) == 8);
+static_assert(alignof(KenInst) == 4);
+static_assert(sizeof(KenRange) == 8);
+static_assert(alignof(KenRange) == 4);
+static_assert(sizeof(KenGroupName) == 8);
+static_assert(alignof(KenGroupName) == 4);
+
 typedef struct KenProgram {
     const KenInst      *insts;
     uint32_t            inst_count;
@@ -129,9 +148,9 @@ typedef struct KenCursor {
 } KenCursor;
 
 /* パターンコンパイラ */
-KenCompileLimits ken_compile_limits_default(void);
+[[nodiscard]] KenCompileLimits ken_compile_limits_default(void);
 
-KenStatus ken_compile(
+[[nodiscard]] KenStatus ken_compile(
     KenUtf8             pattern,
     KenCompileLimits    limits,
     KenBudget          *budget,
@@ -147,7 +166,9 @@ void ken_compiled_program_destroy(
 );
 
 /* UTF-8 入力の構築 */
-KenStatus ken_utf8_validate(
+#define KEN_UTF8_LIT(s) ((KenUtf8){ .bytes = (u8"" s), .len = sizeof(u8"" s) - 1 })
+
+[[nodiscard]] KenStatus ken_utf8_validate(
     const uint8_t *bytes,
     size_t         len,
     KenBudget     *budget,
@@ -155,7 +176,7 @@ KenStatus ken_utf8_validate(
     KenError      *out_err
 );
 
-static inline KenUtf8 ken_utf8_from_valid_unchecked(
+[[nodiscard]] static inline KenUtf8 ken_utf8_from_valid_unchecked(
     const uint8_t *bytes,
     size_t         len
 ) {
@@ -164,16 +185,16 @@ static inline KenUtf8 ken_utf8_from_valid_unchecked(
 }
 
 /* Program の整合性検証 */
-KenStatus ken_program_validate(
+[[nodiscard]] KenStatus ken_program_validate(
     const KenProgram *prog,
     KenError         *out_err
 );
 
 /* Workspace のサイズ計算と呼び出し側バッファでの初期化 */
-size_t ken_workspace_size(const KenProgram *prog, bool with_captures);
-size_t ken_workspace_align(void);
+[[nodiscard]] size_t ken_workspace_size(const KenProgram *prog, bool with_captures);
+[[nodiscard]] size_t ken_workspace_align(void);
 
-KenStatus ken_workspace_init(
+[[nodiscard]] KenStatus ken_workspace_init(
     const KenProgram *prog,
     bool              with_captures,
     void             *buf,
@@ -183,7 +204,7 @@ KenStatus ken_workspace_init(
 );
 
 /* 検索操作 */
-KenStatus ken_is_match(
+[[nodiscard]] KenStatus ken_is_match(
     const KenProgram *prog,
     KenWorkspace     *ws,
     KenUtf8           input,
@@ -191,7 +212,7 @@ KenStatus ken_is_match(
     KenError         *out_err
 );
 
-KenStatus ken_full_match(
+[[nodiscard]] KenStatus ken_full_match(
     const KenProgram *prog,
     KenWorkspace     *ws,
     KenUtf8           input,
@@ -199,7 +220,7 @@ KenStatus ken_full_match(
     KenError         *out_err
 );
 
-KenStatus ken_find(
+[[nodiscard]] KenStatus ken_find(
     const KenProgram *prog,
     KenWorkspace     *ws,
     KenUtf8           input,
@@ -208,7 +229,7 @@ KenStatus ken_find(
     KenError         *out_err
 );
 
-KenStatus ken_captures(
+[[nodiscard]] KenStatus ken_captures(
     const KenProgram *prog,
     KenWorkspace     *ws,
     KenUtf8           input,
@@ -219,7 +240,7 @@ KenStatus ken_captures(
 );
 
 /* 名前付きキャプチャの解決 */
-bool ken_group_index(
+[[nodiscard]] bool ken_group_index(
     const KenProgram *prog,
     const uint8_t    *name,
     size_t            name_len,
@@ -233,7 +254,7 @@ void ken_cursor_init(
     KenUtf8           input
 );
 
-KenStatus ken_cursor_next(
+[[nodiscard]] KenStatus ken_cursor_next(
     KenCursor    *cursor,
     KenWorkspace *ws,
     KenBudget    *budget,
