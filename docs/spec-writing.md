@@ -8,7 +8,7 @@ Ken の目的は [README](../README.md) および [正規表現仕様](spec.md) 
 
 Ken では [正規表現仕様](spec.md) の `[budget.cost-resources]` に従い、コンパイル上限（構文深さ・命令数・キャプチャ数・文字クラス規模）および決定的な予算（`budget`）の計上規則と、各操作の処理量・確保を明確にする。
 
-記述の定型文（「処理量の上限を定める。」「処理量の上限を定めない。」）と 4 項目の表の書き方は [共通基準 §1](https://github.com/TappoyGK/suzrin/blob/main/docs/spec-writing-common.md#1-処理量と資源消費の規定) に従う。Ken では「外部処理」はホストから渡されたアロケータの処理を指す。
+記述の定型文（「処理量の上限を定める。」「処理量の上限を定めない。」）と 4 項目の表の書き方は [共通基準 §1](https://github.com/TappoyGK/suzrin/blob/main/docs/spec-writing-common.md#1-処理量と資源消費の規定) に従う。Ken では「外部処理」はホストから渡されたアロケータおよび出力先（`core::fmt::Write`）の処理を指す。
 
 ## 2. 正本を置く場所
 
