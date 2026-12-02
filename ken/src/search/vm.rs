@@ -481,3 +481,111 @@ fn add_epsilon_closure(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::KenInst;
+
+    #[repr(C, align(64))]
+    struct AlignedBuf([u8; 4096]);
+
+    #[test]
+    fn gen_id_wraparound_resets_visited_and_preserves_results() {
+        // パターン `(a+)` に相当する最小 NFA 命令列
+        static INSTS: [KenInst; 7] = [
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 0,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 2,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_CHAR,
+                flags: 0,
+                aux: 0,
+                arg: 'a' as u32,
+            },
+            KenInst {
+                op: KEN_OP_SPLIT,
+                flags: KEN_SPLIT_ALT_FIRST,
+                aux: 0,
+                arg: 2,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 3,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 1,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_MATCH,
+                flags: 0,
+                aux: 0,
+                arg: 0,
+            },
+        ];
+        let prog = ProgramRef {
+            insts: &INSTS,
+            ranges: &[],
+            group_names: &[],
+            name_bytes: &[],
+            capture_count: 2,
+        };
+
+        let mut buf_base = AlignedBuf([0u8; 4096]);
+        let ws_base = Workspace::from_buf(prog, true, &mut buf_base.0).unwrap();
+        let mut b_base = Budget::new(100_000);
+        let mut caps_base = [Capture::none(); 2];
+        let ok_base = exec_search(
+            prog,
+            ws_base,
+            "xxaaayy",
+            0,
+            false,
+            true,
+            &mut b_base,
+            &mut caps_base,
+        )
+        .unwrap();
+        assert!(ok_base);
+
+        // gen_id を u32::MAX - 2 に進めてラップアラウンドを跨ぐ検索を複数回実行
+        let mut buf_wrap = AlignedBuf([0u8; 4096]);
+        let ws_wrap = Workspace::from_buf(prog, true, &mut buf_wrap.0).unwrap();
+        ws_wrap.gen_id = u32::MAX - 2;
+
+        for _ in 0..4 {
+            let mut b_wrap = Budget::new(100_000);
+            let mut caps_wrap = [Capture::none(); 2];
+            let ok_wrap = exec_search(
+                prog,
+                ws_wrap,
+                "xxaaayy",
+                0,
+                false,
+                true,
+                &mut b_wrap,
+                &mut caps_wrap,
+            )
+            .unwrap();
+            assert_eq!(ok_wrap, ok_base);
+            assert_eq!(caps_wrap, caps_base);
+            assert_eq!(b_wrap.remaining, b_base.remaining);
+        }
+        // ラップアラウンドして小さい世代番号へ戻っていることを確認
+        assert!(ws_wrap.gen_id < 1000);
+    }
+}
