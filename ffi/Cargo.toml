@@ -6,17 +6,12 @@ rust-version = "1.100"
 publish = false
 license = "MIT OR Apache-2.0"
 
-[workspace]
-
 [lib]
 name = "ken"
 crate-type = ["staticlib"]
+test = false
+doctest = false
+doc = false
 
 [dependencies]
-ken = { path = ".." }
-
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
+ken = { path = "../ken" }

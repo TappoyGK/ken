@@ -6,6 +6,9 @@ use std::process::Command;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf()
 }
 
 const C23_TEST_SRC: &str = r#"
@@ -203,8 +206,19 @@ int main(void) {
     KenCapture small_caps[1] = {0};
     KenBudget ibudget = { .remaining = 100000 };
     assert(ken_cursor_next(&cursor, iws, &ibudget, small_caps, 1, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
 
+    /* with_captures == false の Workspace を ken_captures へ渡した場合も capi.validation を返す */
+    size_t nocap_size = ken_workspace_size(&cap_compiled.program, false);
+    void *nocap_buf = nullptr;
+    assert(posix_memalign(&nocap_buf, ws_align < sizeof(void *) ? sizeof(void *) : ws_align, nocap_size) == 0);
+    KenWorkspace *nocap_ws = nullptr;
+    assert(ken_workspace_init(&cap_compiled.program, false, nocap_buf, nocap_size, &nocap_ws, &err) == KEN_STATUS_MATCH);
     KenCapture full_caps[3] = {0};
+    assert(ken_captures(&cap_compiled.program, nocap_ws, iter_u, &ibudget, full_caps, 3, &err) == KEN_STATUS_INVALID_ARGUMENT);
+    assert(strcmp(err.rule_id, "capi.validation") == 0);
+    free(nocap_buf);
+
     assert(ken_cursor_next(&cursor, iws, &ibudget, full_caps, 3, &err) == KEN_STATUS_MATCH);
     assert(full_caps[0].span.begin == 0 && full_caps[0].span.end == 2);
     assert(ken_cursor_next(&cursor, iws, &ibudget, full_caps, 3, &err) == KEN_STATUS_MATCH);
@@ -224,16 +238,15 @@ int main(void) {
 #[test]
 fn c23_ffi_link_and_run() {
     let root = repo_root();
-    let ffi_manifest = root.join("ffi/Cargo.toml");
-    // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ffi/ から生成してリンク検証する
+    // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ken-ffi から生成してリンク検証する
     let status = Command::new("cargo")
         .arg("build")
         .arg("--locked")
-        .arg("--manifest-path")
-        .arg(&ffi_manifest)
+        .arg("-p")
+        .arg("ken-ffi")
         .current_dir(&root)
         .status()
-        .expect("run cargo build --locked --manifest-path ffi/Cargo.toml");
+        .expect("run cargo build --locked -p ken-ffi");
     assert!(status.success(), "cargo build for ken-ffi failed");
 
     let tmp_dir = std::env::temp_dir().join(format!("ken_c23_test_{}", std::process::id()));
@@ -244,7 +257,7 @@ fn c23_ffi_link_and_run() {
     let bin_path = tmp_dir.join("test_ken");
     fs::write(&c_path, C23_TEST_SRC).expect("write C23 test source");
 
-    let lib_path = root.join("ffi/target/debug/libken.a");
+    let lib_path = root.join("target/debug/libken.a");
     let inc_path = root.join("include");
 
     let cc_status = Command::new("clang")
@@ -283,7 +296,7 @@ edition = "2024"
 [dependencies]
 ken = {{ path = "{}", default-features = false }}
 "#,
-        root.display()
+        root.join("ken").display()
     );
     fs::write(tmp_dir.join("Cargo.toml"), cargo_toml).expect("write Cargo.toml");
     fs::write(

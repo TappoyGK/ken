@@ -81,7 +81,7 @@ impl Workspace {
         let layout = compute_layout(prog, with_captures).ok_or_else(|| {
             KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.workspace-no-alloc",
+                "api.validation",
                 None,
                 "workspace size overflow",
             )
@@ -123,7 +123,7 @@ impl Workspace {
         let layout = compute_layout(prog, with_captures).ok_or_else(|| {
             KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.workspace-no-alloc",
+                "api.validation",
                 None,
                 "workspace size overflow",
             )

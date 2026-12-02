@@ -101,7 +101,7 @@ impl Budget {
 
     /// 指定単位を消費する。残量不足なら残量を変更せず `BudgetExceeded` を返す。
     #[inline]
-    pub fn consume(&mut self, units: u64) -> Result<(), KenError> {
+    pub(crate) fn consume(&mut self, units: u64) -> Result<(), KenError> {
         if self.remaining < units {
             return Err(KenError::new(
                 ErrorKind::BudgetExceeded,

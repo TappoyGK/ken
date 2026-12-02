@@ -144,9 +144,7 @@ fn rule_id_cstr(rule_id: &str) -> *const c_char {
         "prog.class-normalized" => c"prog.class-normalized".as_ptr(),
         "prog.group-names" => c"prog.group-names".as_ptr(),
         "api.allocator" => c"api.allocator".as_ptr(),
-        "api.validation" => c"api.validation".as_ptr(),
-        "api.workspace-no-alloc" => c"api.workspace-no-alloc".as_ptr(),
-        "capi.validation" => c"capi.validation".as_ptr(),
+        "api.validation" | "capi.validation" => c"capi.validation".as_ptr(),
         _ => c"error.kinds".as_ptr(),
     }
 }

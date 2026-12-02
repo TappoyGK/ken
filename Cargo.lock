@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "ken"
 version = "0.1.0"
+
+[[package]]
+name = "ken-ffi"
+version = "0.1.0"
+dependencies = [
+ "ken",
+]

@@ -48,15 +48,15 @@
 
 **[api.validation]** 次の引数・組み合わせ違反に対しては、`InvalidArgument`（規則 ID `api.validation`）を返す。
 - `Workspace::from_buf` に渡したバッファが `Workspace::required_align()` に整列していない、または `Workspace::required_bytes` 未満である場合
+- `Workspace::from_buf` 内で必要サイズが `usize` の範囲を超える場合
 - `captures` または `Cursor::next` に渡した `out_caps` の長さが `prog.capture_count` 未満である場合
 - `Workspace` が初期化した命令数より大きい `ProgramRef` を検索関数へ渡した場合
 - `with_captures == false` で初期化した `Workspace`、またはスロット数が不足する `Workspace` でキャプチャ付き検索を実行した場合
-- 検索開始位置が入力バイト長を超える場合
 
 ### 2.1 主要型
 
 ```rust
-/// コンパイル時の構造上限（[limit.compile]）
+/// コンパイル時の構造上限（[limit.compile]）。`Default` は規定の既定上限を返す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompileLimits {
     pub max_depth: u32,
@@ -66,10 +66,16 @@ pub struct CompileLimits {
     pub max_name_len: u16,
 }
 
+impl Default for CompileLimits { /* 既定上限（[limit.compile]） */ }
+
 /// 決定的な処理予算（[budget.model]）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub remaining: u64,
+}
+
+impl Budget {
+    pub const fn new(remaining: u64) -> Self;
 }
 
 /// 入力バイト列上の UTF-8 文字境界範囲（[utf8.boundary]）
@@ -84,6 +90,11 @@ pub struct Span {
 pub struct Capture {
     pub participated: bool,
     pub span: Span,
+}
+
+impl Capture {
+    pub const fn none() -> Self;
+    pub const fn some(begin: usize, end: usize) -> Self;
 }
 
 /// 結果状態とエラー（[error.kinds], [error.diagnostics]）
@@ -103,6 +114,15 @@ pub struct KenError {
     pub rule_id: &'static str,
     pub byte_offset: Option<usize>,
     pub message: &'static str,
+}
+
+impl KenError {
+    pub const fn new(
+        kind: ErrorKind,
+        rule_id: &'static str,
+        byte_offset: Option<usize>,
+        message: &'static str,
+    ) -> Self;
 }
 ```
 
@@ -139,7 +159,7 @@ impl CompiledProgram {
 - コンパイラは `out_alloc`（`Program` 本体用、単一ブロック確保）と `scratch_alloc`（コンパイル一時領域用）を別引数で受け取り、Rin の `PermArena` と `WorkArena` へ分離配置できるようにする。
 - `CompiledProgram::destroy` は `out_alloc` と同じアロケータで単一ブロックを解放する。`dealloc` が無操作の `arena` で一括回収する場合は `destroy` を呼ばずに破棄してよい。
 - `ProgramRef<'a>` は、静的スライス、Rin の `PermArena` 上の凍結データ、`CompiledProgram::as_ref()` のいずれからも同一の型で検索器へ渡せる。
-- `Workspace::required_align() -> usize`、`Workspace::required_bytes(prog: ProgramRef<'_>, with_captures: bool) -> Option<usize>`、および `Workspace::from_buf<'a>(prog, with_captures, buf: &'a mut [u8]) -> Result<&'a mut Workspace, KenError>` により、呼び出し側が確保した作業領域上でゼロ確保検索を実行する。
+- `Workspace::required_align() -> usize`、`Workspace::required_bytes(prog: ProgramRef<'_>, with_captures: bool) -> Option<usize>`（`prog.insts.is_empty()`・`prog.capture_count == 0`・必要サイズが `usize` を超える場合は `None`）、および `Workspace::from_buf<'a>(prog, with_captures, buf: &'a mut [u8]) -> Result<&'a mut Workspace, KenError>` により、呼び出し側が確保した作業領域上でゼロ確保検索を実行する。
 
 ### 2.3 操作一覧
 
@@ -354,7 +374,9 @@ KenStatus ken_program_validate(
     KenError         *out_err
 );
 
-/* Workspace のサイズ計算と呼び出し側バッファでの初期化（[api.workspace-no-alloc]） */
+/* Workspace のサイズ計算と呼び出し側バッファでの初期化（[api.workspace-no-alloc]）
+ * ken_workspace_size は不正な prog または必要サイズが size_t を超える場合に 0 を返す。
+ */
 size_t ken_workspace_size(const KenProgram *prog, bool with_captures);
 size_t ken_workspace_align(void);
 
@@ -430,4 +452,10 @@ KenStatus ken_cursor_next(
 
 ### 3.3 C 側の引数検査
 
-**[capi.validation]** 必須ポインタ引数が `NULL` の場合、`buf_len` が `ken_workspace_size` 未満の場合、`buf` が `ken_workspace_align()` に整列していない場合、`cap_len < prog->capture_count` の場合、または `with_captures == false` で初期化した `Workspace` を `ken_captures` へ渡した場合は、`KEN_STATUS_INVALID_ARGUMENT` を返す。
+**[capi.validation]** C23 FFI における次の引数・組み合わせ違反に対しては、`KEN_STATUS_INVALID_ARGUMENT`（規則 ID `capi.validation`）を返す。
+- 必須ポインタ引数が `NULL` の場合
+- `buf_len` が `ken_workspace_size` 未満の場合、`buf` が `ken_workspace_align()` に整列していない場合、または `Workspace` の必要サイズが `size_t` を超える場合
+- `cap_len < prog->capture_count` の場合
+- `with_captures == false` で初期化した `Workspace`（またはスロット数が不足する `Workspace`）を `ken_captures` やキャプチャ付き `ken_cursor_next` へ渡した場合
+- `Workspace` が初期化した命令数より大きい `KenProgram` を検索関数へ渡した場合
+- `KenCursor.pos` が入力バイト長を超える場合

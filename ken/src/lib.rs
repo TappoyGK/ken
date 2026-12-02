@@ -6,6 +6,7 @@
 
 mod alloc_util;
 mod compile;
+#[doc(hidden)]
 pub mod ffi;
 mod program;
 mod search;

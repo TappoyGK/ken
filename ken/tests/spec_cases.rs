@@ -80,6 +80,9 @@ struct SpecCase {
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf()
 }
 
 fn collect_spec_rules() -> HashSet<String> {
