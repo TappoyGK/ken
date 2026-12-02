@@ -19,12 +19,15 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
             (4, 0x10000, u32::from(first & 0x07))
         } else {
             budget.consume(1)?;
-            return Err(KenError::new(
-                ErrorKind::InvalidUtf8,
-                "utf8.only",
-                Some(i),
-                "invalid UTF-8 leading byte",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::InvalidUtf8,
+                    c"utf8.only",
+                    None,
+                    c"invalid UTF-8 leading byte",
+                )
+            }
+            .with_offset(Some(i)));
         };
 
         let avail = bytes.len() - i;
@@ -32,34 +35,43 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
         budget.consume(step as u64)?;
 
         if avail < count {
-            return Err(KenError::new(
-                ErrorKind::InvalidUtf8,
-                "utf8.only",
-                Some(i),
-                "truncated UTF-8 sequence",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::InvalidUtf8,
+                    c"utf8.only",
+                    None,
+                    c"truncated UTF-8 sequence",
+                )
+            }
+            .with_offset(Some(i)));
         }
 
         for k in 1..count {
             let b = bytes[i + k];
             if (b & 0xC0) != 0x80 {
-                return Err(KenError::new(
-                    ErrorKind::InvalidUtf8,
-                    "utf8.only",
-                    Some(i),
-                    "invalid UTF-8 continuation byte",
-                ));
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::InvalidUtf8,
+                        c"utf8.only",
+                        None,
+                        c"invalid UTF-8 continuation byte",
+                    )
+                }
+                .with_offset(Some(i)));
             }
             cp = (cp << 6) | u32::from(b & 0x3F);
         }
 
         if cp < min_cp || (0xD800..=0xDFFF).contains(&cp) || cp > 0x10FFFF {
-            return Err(KenError::new(
-                ErrorKind::InvalidUtf8,
-                "utf8.only",
-                Some(i),
-                "invalid Unicode scalar value in UTF-8",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::InvalidUtf8,
+                    c"utf8.only",
+                    None,
+                    c"invalid Unicode scalar value in UTF-8",
+                )
+            }
+            .with_offset(Some(i)));
         }
 
         i += count;

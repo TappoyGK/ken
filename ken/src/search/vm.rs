@@ -23,41 +23,49 @@ pub(crate) fn exec_search(
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError> {
     if prog.insts.is_empty() || prog.capture_count == 0 {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            "prog.invariants",
-            None,
-            "invalid empty program or zero capture_count",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"prog.invariants",
+                None,
+                c"invalid empty program or zero capture_count",
+            )
+        });
     }
 
     let layout = ws.layout;
     if prog.insts.len() > layout.inst_count {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            "api.validation",
-            None,
-            "workspace initialized for smaller program",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"workspace initialized for smaller program",
+            )
+        });
     }
     if want_captures
         && (!layout.with_captures || usize::from(prog.capture_count) * 2 > layout.slot_count)
     {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            "api.validation",
-            None,
-            "workspace not initialized for captures",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"workspace not initialized for captures",
+            )
+        });
     }
     let bytes = input.as_bytes();
     if start_pos > bytes.len() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            "api.validation",
-            None,
-            "start offset out of bounds",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"start offset out of bounds",
+            )
+        });
     }
 
     let slot_count = if want_captures {
@@ -124,6 +132,17 @@ pub(crate) fn exec_search(
     let mut matched = false;
     best_slots[..slot_count].fill(UNSET);
 
+    // エラーによる途中打ち切り時も含めて世代番号を必ず書き戻し、
+    // 次回の再利用で visited が衝突しないようにする（クロージャによるスタック退避も避ける）。
+    macro_rules! tri {
+        ($e:expr) => {
+            if let Err(e) = $e {
+                ws.gen_id = gen_id;
+                return Err(e);
+            }
+        };
+    }
+
     let mut pos = start_pos;
     loop {
         // 1. 新規スレッドの投入（未一致時のみ。full_match は start_pos == 0 でのみ投入）
@@ -133,7 +152,7 @@ pub(crate) fn exec_search(
                 gen_id = next_gen(gen_id, visited);
             }
             work_slots[..slot_count].fill(UNSET);
-            add_epsilon_closure(
+            tri!(add_epsilon_closure(
                 prog,
                 0,
                 pos,
@@ -148,7 +167,7 @@ pub(crate) fn exec_search(
                 &mut curr_len,
                 work_slots,
                 eps_stack,
-            )?;
+            ));
         }
 
         // 2. 現在位置で優先順にスレッドを処理
@@ -168,7 +187,7 @@ pub(crate) fn exec_search(
             let t_slots = &curr_slots[tid * slot_count..(tid + 1) * slot_count];
 
             if inst.op == KEN_OP_MATCH {
-                budget.consume(1)?;
+                tri!(budget.consume(1));
                 if !full || is_eof {
                     matched = true;
                     best_slots[..slot_count].copy_from_slice(t_slots);
@@ -182,7 +201,7 @@ pub(crate) fn exec_search(
                 continue;
             }
 
-            budget.consume(1)?;
+            tri!(budget.consume(1));
             let char_ok = match inst.op {
                 KEN_OP_CHAR => cp == inst.arg,
                 KEN_OP_ANY => cp != 0x000A,
@@ -204,7 +223,7 @@ pub(crate) fn exec_search(
 
             if char_ok {
                 work_slots[..slot_count].copy_from_slice(t_slots);
-                add_epsilon_closure(
+                tri!(add_epsilon_closure(
                     prog,
                     (pc + 1) as u32,
                     pos + char_len,
@@ -219,7 +238,7 @@ pub(crate) fn exec_search(
                     &mut next_len,
                     work_slots,
                     eps_stack,
-                )?;
+                ));
             }
         }
 
@@ -291,14 +310,16 @@ fn class_contains(ranges: &[KenRange], cp: u32) -> bool {
     false
 }
 
+const INVALID_PROG_ERR: KenError = KenError::new(
+    ErrorKind::InvalidArgument,
+    c"prog.invariants",
+    None,
+    c"invalid program instruction or operand",
+);
+
 #[inline]
 const fn invalid_prog_err() -> KenError {
-    KenError::new(
-        ErrorKind::InvalidArgument,
-        "prog.invariants",
-        None,
-        "invalid program instruction or operand",
-    )
+    INVALID_PROG_ERR
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -470,4 +491,112 @@ fn add_epsilon_closure(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::KenInst;
+
+    #[repr(C, align(64))]
+    struct AlignedBuf([u8; 4096]);
+
+    #[test]
+    fn gen_id_wraparound_resets_visited_and_preserves_results() {
+        // パターン `(a+)` に相当する最小 NFA 命令列
+        static INSTS: [KenInst; 7] = [
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 0,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 2,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_CHAR,
+                flags: 0,
+                aux: 0,
+                arg: 'a' as u32,
+            },
+            KenInst {
+                op: KEN_OP_SPLIT,
+                flags: KEN_SPLIT_ALT_FIRST,
+                aux: 0,
+                arg: 2,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 3,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_SAVE,
+                flags: 0,
+                aux: 1,
+                arg: 0,
+            },
+            KenInst {
+                op: KEN_OP_MATCH,
+                flags: 0,
+                aux: 0,
+                arg: 0,
+            },
+        ];
+        let prog = ProgramRef {
+            insts: &INSTS,
+            ranges: &[],
+            group_names: &[],
+            name_bytes: &[],
+            capture_count: 2,
+        };
+
+        let mut buf_base = AlignedBuf([0u8; 4096]);
+        let ws_base = Workspace::from_buf(prog, true, &mut buf_base.0).unwrap();
+        let mut b_base = Budget::new(100_000);
+        let mut caps_base = [Capture::none(); 2];
+        let ok_base = exec_search(
+            prog,
+            ws_base,
+            "xxaaayy",
+            0,
+            false,
+            true,
+            &mut b_base,
+            &mut caps_base,
+        )
+        .unwrap();
+        assert!(ok_base);
+
+        // gen_id を u32::MAX - 2 に進めてラップアラウンドを跨ぐ検索を複数回実行
+        let mut buf_wrap = AlignedBuf([0u8; 4096]);
+        let ws_wrap = Workspace::from_buf(prog, true, &mut buf_wrap.0).unwrap();
+        ws_wrap.gen_id = u32::MAX - 2;
+
+        for _ in 0..4 {
+            let mut b_wrap = Budget::new(100_000);
+            let mut caps_wrap = [Capture::none(); 2];
+            let ok_wrap = exec_search(
+                prog,
+                ws_wrap,
+                "xxaaayy",
+                0,
+                false,
+                true,
+                &mut b_wrap,
+                &mut caps_wrap,
+            )
+            .unwrap();
+            assert_eq!(ok_wrap, ok_base);
+            assert_eq!(caps_wrap, caps_base);
+            assert_eq!(b_wrap.remaining, b_base.remaining);
+        }
+        // ラップアラウンドして小さい世代番号へ戻っていることを確認
+        assert!(ws_wrap.gen_id < 1000);
+    }
 }

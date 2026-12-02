@@ -17,6 +17,7 @@ use ken::{
 };
 
 use ffi_runner::run_row_c_ffi;
+pub(crate) use parser::{ExpectedRow, SpecCase};
 use parser::{collect_spec_rules, parse_cases_file, parse_index_table, repo_root};
 use rust_runner::run_row;
 
@@ -38,22 +39,6 @@ unsafe impl Allocator for StdAlloc {
         let layout = Layout::from_size_align(size, align).expect("valid layout");
         unsafe { dealloc(ptr, layout) }
     }
-}
-
-pub(crate) struct ExpectedRow {
-    pub(crate) op: String,
-    pub(crate) limits_spec: String,
-    pub(crate) result: String,
-    pub(crate) value: String,
-}
-
-pub(crate) struct SpecCase {
-    pub(crate) id: String,
-    pub(crate) main_rule: String,
-    pub(crate) expected_rule: Option<String>,
-    pub(crate) pattern: Option<Vec<u8>>,
-    pub(crate) input: Option<Vec<u8>>,
-    pub(crate) rows: Vec<ExpectedRow>,
 }
 
 pub(crate) fn parse_limits_and_budget(spec: &str) -> (CompileLimits, Budget) {
@@ -78,7 +63,7 @@ pub(crate) fn parse_limits_and_budget(spec: &str) -> (CompileLimits, Budget) {
     (limits, budget)
 }
 
-pub(crate) fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) {
+pub(crate) fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) -> String {
     let expected_kind = match row.result.as_str() {
         "SyntaxError" => ErrorKind::SyntaxError,
         "InvalidUtf8" => ErrorKind::InvalidUtf8,
@@ -88,7 +73,7 @@ pub(crate) fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) {
     };
     assert_eq!(err.kind, expected_kind, "{}: error kind mismatch", case.id);
     if let Some(ref exp_rule) = case.expected_rule {
-        assert_eq!(err.rule_id, exp_rule, "{}: rule_id mismatch", case.id);
+        assert_eq!(err.rule_id(), exp_rule, "{}: rule_id mismatch", case.id);
     }
     if let Some(off_str) = row.value.strip_prefix("offset=") {
         let off: usize = off_str.parse().expect("offset usize");
@@ -99,6 +84,12 @@ pub(crate) fn assert_error(case: &SpecCase, row: &ExpectedRow, err: KenError) {
             case.id
         );
     }
+    assert!(
+        !err.message().is_empty(),
+        "{}: empty error message",
+        case.id
+    );
+    err.message().to_string()
 }
 
 pub(crate) fn assert_c_error(
@@ -106,7 +97,7 @@ pub(crate) fn assert_c_error(
     row: &ExpectedRow,
     status: KenStatus,
     err: KenCError,
-) {
+) -> String {
     let expected_status = match row.result.as_str() {
         "SyntaxError" => KenStatus::SyntaxError,
         "InvalidUtf8" => KenStatus::InvalidUtf8,
@@ -131,6 +122,12 @@ pub(crate) fn assert_c_error(
         assert!(err.has_offset, "{}: C err missing offset", case.id);
         assert_eq!(err.byte_offset, off, "{}: C byte_offset mismatch", case.id);
     }
+    assert!(!err.message.is_null(), "{}: C err null message", case.id);
+    let actual_msg = unsafe { CStr::from_ptr(err.message) }
+        .to_str()
+        .expect("utf8 message");
+    assert!(!actual_msg.is_empty(), "{}: C empty message", case.id);
+    actual_msg.to_string()
 }
 
 pub(crate) fn alloc_ws_buf(prog: ProgramRef<'_>, with_captures: bool) -> Vec<u8> {
@@ -196,11 +193,16 @@ fn verify_all_spec_cases() {
             }
 
             for row in &case.rows {
-                let rust_rem = run_row(case, row);
-                let c_rem = run_row_c_ffi(case, row);
+                let (rust_rem, rust_msg) = run_row(case, row);
+                let (c_rem, c_msg) = run_row_c_ffi(case, row);
                 assert_eq!(
                     rust_rem, c_rem,
                     "{} ({}): remaining budget mismatch between Rust API and C23 FFI",
+                    case.id, row.op
+                );
+                assert_eq!(
+                    rust_msg, c_msg,
+                    "{} ({}): error message mismatch between Rust API and C23 FFI",
                     case.id, row.op
                 );
             }
@@ -287,7 +289,7 @@ fn cursor_next_rejects_short_capture_slice() {
         .next(ws, &mut Budget::new(10000), &mut small)
         .expect_err("must reject cap_len < capture_count");
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
-    assert_eq!(err.rule_id, "api.validation");
+    assert_eq!(err.rule_id(), "api.validation");
     unsafe { compiled.destroy(&mut out_alloc) };
 }
 
@@ -305,7 +307,89 @@ fn unclosed_quantifier_brace_always_uses_unmatched_delim_rule() {
         )
         .expect_err("must fail");
         assert_eq!(err.kind, ErrorKind::SyntaxError, "pat={pat}");
-        assert_eq!(err.rule_id, "syntax.unmatched-delim", "pat={pat}");
+        assert_eq!(err.rule_id(), "syntax.unmatched-delim", "pat={pat}");
         assert_eq!(err.byte_offset, Some(1), "pat={pat}");
     }
+}
+
+#[test]
+fn ffi_maps_api_validation_and_preserves_detailed_message() {
+    let mut out_alloc = StdAlloc;
+    let mut scratch_alloc = StdAlloc;
+    let compiled = compile_into(
+        "(a+)",
+        CompileLimits::default(),
+        &mut Budget::new(10000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect("compile");
+    let prog = compiled.as_ref();
+
+    // キャプチャ非対応 Workspace で captures を呼ぶ:
+    // Rust は api.validation、C23 FFI は capi.validation、詳細メッセージは同一。
+    let mut ws_buf = alloc_ws_buf(prog, false);
+    let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws init");
+    let mut caps = [Capture::none(); 2];
+    let rust_err =
+        ken::captures(prog, ws, "aaa", &mut Budget::new(10000), &mut caps).expect_err("must fail");
+    assert_eq!(rust_err.kind, ErrorKind::InvalidArgument);
+    assert_eq!(rust_err.rule_id(), "api.validation");
+
+    let c_prog = ken::ffi::KenProgram {
+        insts: prog.insts.as_ptr(),
+        inst_count: prog.insts.len() as u32,
+        ranges: if prog.ranges.is_empty() {
+            std::ptr::null()
+        } else {
+            prog.ranges.as_ptr()
+        },
+        range_count: prog.ranges.len() as u32,
+        group_names: std::ptr::null(),
+        group_name_count: 0,
+        name_bytes: std::ptr::null(),
+        name_bytes_len: 0,
+        capture_count: prog.capture_count,
+    };
+    let input = ken::ffi::KenUtf8 {
+        bytes: b"aaa".as_ptr(),
+        len: 3,
+    };
+    let mut c_budget = Budget::new(10000);
+    let mut c_err = KenCError {
+        status: KenStatus::Match,
+        rule_id: std::ptr::null(),
+        message: std::ptr::null(),
+        has_offset: false,
+        byte_offset: 0,
+    };
+    let st = unsafe {
+        ken::ffi::ken_captures(
+            &c_prog,
+            ws,
+            input,
+            &mut c_budget,
+            caps.as_mut_ptr(),
+            caps.len(),
+            &mut c_err,
+        )
+    };
+    assert_eq!(st, KenStatus::InvalidArgument);
+    let c_rule = unsafe { CStr::from_ptr(c_err.rule_id) }
+        .to_str()
+        .expect("utf8 rule_id");
+    let c_msg = unsafe { CStr::from_ptr(c_err.message) }
+        .to_str()
+        .expect("utf8 message");
+    assert_eq!(c_rule, "capi.validation");
+    assert_eq!(c_msg, rust_err.message());
+    assert_eq!(c_msg, "workspace not initialized for captures");
+
+    unsafe { compiled.destroy(&mut out_alloc) };
+}
+
+#[test]
+#[should_panic(expected = "message must be valid UTF-8")]
+fn ken_error_rejects_non_utf8_cstr() {
+    let _ = KenError::new(ErrorKind::SyntaxError, c"syntax.group", None, c"\xff");
 }

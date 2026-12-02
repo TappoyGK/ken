@@ -15,12 +15,14 @@ fn push_inst(
     budget: &mut Budget,
 ) -> Result<usize, KenError> {
     if s.insts.len() as u32 >= limits.max_insts {
-        return Err(KenError::new(
-            ErrorKind::LimitExceeded,
-            "limit.compile",
-            None,
-            "maximum instruction count exceeded",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::LimitExceeded,
+                c"limit.compile",
+                None,
+                c"maximum instruction count exceeded",
+            )
+        });
     }
     budget.consume(1)?;
     let pc = s.insts.len();
@@ -341,12 +343,14 @@ fn emit_repeat(
 ) -> Result<(), KenError> {
     let check_bound = max.unwrap_or(min);
     if check_bound > limits.max_insts {
-        return Err(KenError::new(
-            ErrorKind::LimitExceeded,
-            "limit.compile",
-            None,
-            "quantifier expansion exceeds maximum instruction count",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::LimitExceeded,
+                c"limit.compile",
+                None,
+                c"quantifier expansion exceeds maximum instruction count",
+            )
+        });
     }
 
     match max {

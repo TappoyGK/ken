@@ -10,16 +10,19 @@ use crate::{
     parse_limits_and_budget,
 };
 
-pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
+pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> (u64, Option<String>) {
     let (limits, mut budget) = parse_limits_and_budget(&row.limits_spec);
 
     if row.op == "validate_utf8" {
         let bytes = case.input.as_deref().expect("input bytes");
-        match validate_utf8(bytes, &mut budget) {
-            Ok(_) => assert_eq!(row.result, "Match", "{}: expected Match", case.id),
-            Err(e) => assert_error(case, row, e),
-        }
-        return budget.remaining;
+        let msg = match validate_utf8(bytes, &mut budget) {
+            Ok(_) => {
+                assert_eq!(row.result, "Match", "{}: expected Match", case.id);
+                None
+            }
+            Err(e) => Some(assert_error(case, row, e)),
+        };
+        return (budget.remaining, msg);
     }
 
     let pat_bytes = case.pattern.as_deref().expect("pattern bytes");
@@ -29,8 +32,8 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
     let pat_str = match validate_utf8(pat_bytes, &mut Budget::new(1_000_000)) {
         Ok(s) => s,
         Err(e) => {
-            assert_error(case, row, e);
-            return budget.remaining;
+            let msg = assert_error(case, row, e);
+            return (budget.remaining, Some(msg));
         }
     };
 
@@ -46,11 +49,11 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
                 validate_program(p.as_ref()).expect("compiled program must be valid");
                 unsafe { p.destroy(&mut out_alloc) };
                 assert_eq!(row.result, "Match", "{}: expected Match", case.id);
-                return budget.remaining;
+                return (budget.remaining, None);
             }
             Err(e) => {
-                assert_error(case, row, e);
-                return budget.remaining;
+                let msg = assert_error(case, row, e);
+                return (budget.remaining, Some(msg));
             }
         }
     } else {
@@ -83,7 +86,7 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
             }
         }
         unsafe { compiled.destroy(&mut out_alloc) };
-        return budget.remaining;
+        return (budget.remaining, None);
     }
 
     let input_bytes = case.input.as_deref().expect("input bytes");
@@ -93,16 +96,17 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
     let mut ws_buf = alloc_ws_buf(prog, with_caps);
     let ws = Workspace::from_buf(prog, with_caps, &mut ws_buf).expect("ws init");
 
+    let mut err_msg = None;
     match row.op.as_str() {
         "is_match" => match is_match(prog, ws, input_str, &mut budget) {
             Ok(true) => assert_eq!(row.result, "Match", "{}", case.id),
             Ok(false) => assert_eq!(row.result, "NoMatch", "{}", case.id),
-            Err(e) => assert_error(case, row, e),
+            Err(e) => err_msg = Some(assert_error(case, row, e)),
         },
         "full_match" => match full_match(prog, ws, input_str, &mut budget) {
             Ok(true) => assert_eq!(row.result, "Match", "{}", case.id),
             Ok(false) => assert_eq!(row.result, "NoMatch", "{}", case.id),
-            Err(e) => assert_error(case, row, e),
+            Err(e) => err_msg = Some(assert_error(case, row, e)),
         },
         "find" => match find(prog, ws, input_str, &mut budget) {
             Ok(Some(sp)) => {
@@ -115,7 +119,7 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
                 );
             }
             Ok(None) => assert_eq!(row.result, "NoMatch", "{}", case.id),
-            Err(e) => assert_error(case, row, e),
+            Err(e) => err_msg = Some(assert_error(case, row, e)),
         },
         "captures" => {
             let mut caps = vec![Capture::none(); usize::from(prog.capture_count)];
@@ -125,7 +129,7 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
                     assert_eq!(format_captures(&caps), row.value, "{}", case.id);
                 }
                 Ok(false) => assert_eq!(row.result, "NoMatch", "{}", case.id),
-                Err(e) => assert_error(case, row, e),
+                Err(e) => err_msg = Some(assert_error(case, row, e)),
             }
         }
         "iter" => {
@@ -139,9 +143,9 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
                     }
                     Ok(false) => break,
                     Err(e) => {
-                        assert_error(case, row, e);
+                        let msg = assert_error(case, row, e);
                         unsafe { compiled.destroy(&mut out_alloc) };
-                        return budget.remaining;
+                        return (budget.remaining, Some(msg));
                     }
                 }
             }
@@ -156,5 +160,5 @@ pub(crate) fn run_row(case: &SpecCase, row: &ExpectedRow) -> u64 {
     }
 
     unsafe { compiled.destroy(&mut out_alloc) };
-    budget.remaining
+    (budget.remaining, err_msg)
 }
