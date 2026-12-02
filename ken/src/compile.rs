@@ -51,6 +51,7 @@ pub(super) enum Node {
 pub(super) struct GroupFrame {
     pub(super) open_pos: usize,
     pub(super) capture_index: Option<u16>,
+    pub(super) prev_flags: u8,
     pub(super) items_base: usize,
     pub(super) branches_base: usize,
 }

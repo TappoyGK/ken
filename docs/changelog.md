@@ -2,6 +2,10 @@
 
 利用者に関わる変更をバージョンごとに記載し、関連する PR のリンクを付ける。イシューへのリンクは記載しない。
 
+## v0.2.0
+
+- スコープ付きインラインフラグ付き非キャプチャグループ `(?i:...)`・`(?m:...)`・`(?im:...)`・`(?mi:...)` を追加し、ASCII 大文字・小文字無視（`i`：ASCII 英字限定・ロケール非依存・文字集合および名前付きクラス展開対応）と複数行アンカー（`m`：LF 区切りの行頭・行末一致、`KEN_ASSERT_LINE_START`・`KEN_ASSERT_LINE_END`）をサポートした（[PR #22](https://github.com/TappoyGK/ken/pull/22)）。
+
 ## v0.1.2
 
 - C23 FFI ヘッダ（`ffi/include/ken.h`）および `ken::write_c_static` を C23 機能で厳格化した。`KenStatus` の固定基底型 `int32_t`（Rust `#[repr(i32)]`）化、意味ごとに分離した `enum : uint8_t` 定数への置換（`#define` 廃止）、全非 `void` 公開関数への `[[nodiscard]]` 付与、`KenInst`・`KenRange`・`KenGroupName` のレイアウト `static_assert`、C23 専用リテラル構築マクロ `KEN_UTF8_LIT`、`write_c_static` の空表 `nullptr` 化および `static constexpr uint16_t <ident>_capture_count` 出力を追加した（[PR #17](https://github.com/TappoyGK/ken/pull/17)）。

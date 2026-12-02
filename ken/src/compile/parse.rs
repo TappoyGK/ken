@@ -3,12 +3,16 @@
 //! 構文規則は `docs/spec.md` §2・§3 に従う。
 
 use crate::types::{
-    Budget, CompileLimits, ErrorKind, KEN_ASSERT_END, KEN_ASSERT_START, KenError, KenGroupName,
+    Budget, CompileLimits, ErrorKind, KEN_ASSERT_END, KEN_ASSERT_LINE_END, KEN_ASSERT_LINE_START,
+    KEN_ASSERT_START, KenError, KenGroupName,
 };
 use crate::utf8::decode_valid_scalar;
 
-use super::class::parse_char_class;
+use super::class::{parse_char_class, push_char_atom};
 use super::{GroupFrame, Node, Scratch, push_node};
+
+const FLAG_CASE_INSENSITIVE: u8 = 1 << 0;
+const FLAG_MULTILINE: u8 = 1 << 1;
 
 pub(super) fn parse_pattern(
     bytes: &[u8],
@@ -18,6 +22,7 @@ pub(super) fn parse_pattern(
     s: &mut Scratch<'_>,
 ) -> Result<u32, KenError> {
     let mut pos = 0usize;
+    let mut flags = 0u8;
     let root_branches_base = 0usize;
     let root_items_base = 0usize;
 
@@ -39,6 +44,7 @@ pub(super) fn parse_pattern(
                     .with_offset(Some(open_pos)));
                 }
                 pos += 1;
+                let prev_flags = flags;
                 let capture_index = if pos < bytes.len() && bytes[pos] == b'?' {
                     pos += 1;
                     if pos >= bytes.len() {
@@ -55,6 +61,53 @@ pub(super) fn parse_pattern(
                     match bytes[pos] {
                         b':' => {
                             pos += 1;
+                            None
+                        }
+                        b'i' | b'm' => {
+                            let mut seen = 0u8;
+                            while pos < bytes.len() && bytes[pos] != b':' {
+                                let bit = match bytes[pos] {
+                                    b'i' => FLAG_CASE_INSENSITIVE,
+                                    b'm' => FLAG_MULTILINE,
+                                    _ => {
+                                        return Err(const {
+                                            KenError::new(
+                                                ErrorKind::SyntaxError,
+                                                c"syntax.group",
+                                                None,
+                                                c"unsupported inline flag in group header",
+                                            )
+                                        }
+                                        .with_offset(Some(open_pos)));
+                                    }
+                                };
+                                if (seen & bit) != 0 {
+                                    return Err(const {
+                                        KenError::new(
+                                            ErrorKind::SyntaxError,
+                                            c"syntax.group",
+                                            None,
+                                            c"duplicate inline flag in group header",
+                                        )
+                                    }
+                                    .with_offset(Some(open_pos)));
+                                }
+                                seen |= bit;
+                                pos += 1;
+                            }
+                            if pos >= bytes.len() || bytes[pos] != b':' {
+                                return Err(const {
+                                    KenError::new(
+                                        ErrorKind::SyntaxError,
+                                        c"syntax.group",
+                                        None,
+                                        c"unscoped inline flag group is not supported",
+                                    )
+                                }
+                                .with_offset(Some(open_pos)));
+                            }
+                            pos += 1; // ':' を消費
+                            flags |= seen;
                             None
                         }
                         b'<' => {
@@ -125,6 +178,7 @@ pub(super) fn parse_pattern(
                 let frame = GroupFrame {
                     open_pos,
                     capture_index,
+                    prev_flags,
                     items_base: s.item_stack.len(),
                     branches_base: s.branch_stack.len(),
                 };
@@ -142,6 +196,7 @@ pub(super) fn parse_pattern(
                     }
                     .with_offset(Some(pos)));
                 };
+                flags = frame.prev_flags;
                 pos += 1;
                 let branch_node = finish_concat(frame.items_base, s)?;
                 s.branch_stack.push(s.alloc, branch_node)?;
@@ -163,12 +218,22 @@ pub(super) fn parse_pattern(
             }
             b'^' => {
                 pos += 1;
-                let n = push_node(s, Node::Anchor(KEN_ASSERT_START))?;
+                let kind = if (flags & FLAG_MULTILINE) != 0 {
+                    KEN_ASSERT_LINE_START
+                } else {
+                    KEN_ASSERT_START
+                };
+                let n = push_node(s, Node::Anchor(kind))?;
                 s.item_stack.push(s.alloc, n)?;
             }
             b'$' => {
                 pos += 1;
-                let n = push_node(s, Node::Anchor(KEN_ASSERT_END))?;
+                let kind = if (flags & FLAG_MULTILINE) != 0 {
+                    KEN_ASSERT_LINE_END
+                } else {
+                    KEN_ASSERT_END
+                };
+                let n = push_node(s, Node::Anchor(kind))?;
                 s.item_stack.push(s.alloc, n)?;
             }
             b'.' => {
@@ -177,7 +242,14 @@ pub(super) fn parse_pattern(
                 s.item_stack.push(s.alloc, n)?;
             }
             b'[' => {
-                let node = parse_char_class(bytes, &mut pos, limits, budget, s)?;
+                let node = parse_char_class(
+                    bytes,
+                    &mut pos,
+                    (flags & FLAG_CASE_INSENSITIVE) != 0,
+                    limits,
+                    budget,
+                    s,
+                )?;
                 s.item_stack.push(s.alloc, node)?;
             }
             b']' | b'}' => {
@@ -239,14 +311,30 @@ pub(super) fn parse_pattern(
                 s.item_stack.push(s.alloc, rep)?;
             }
             b'\\' => {
+                let atom_pos = pos;
                 let cp = parse_escape(bytes, &mut pos)?;
-                let n = push_node(s, Node::Char(cp))?;
+                let n = push_char_atom(
+                    cp,
+                    (flags & FLAG_CASE_INSENSITIVE) != 0,
+                    atom_pos,
+                    limits,
+                    budget,
+                    s,
+                )?;
                 s.item_stack.push(s.alloc, n)?;
             }
             _ => {
+                let atom_pos = pos;
                 let (cp, len) = decode_valid_scalar(&bytes[pos..]);
                 pos += len;
-                let n = push_node(s, Node::Char(cp))?;
+                let n = push_char_atom(
+                    cp,
+                    (flags & FLAG_CASE_INSENSITIVE) != 0,
+                    atom_pos,
+                    limits,
+                    budget,
+                    s,
+                )?;
                 s.item_stack.push(s.alloc, n)?;
             }
         }

@@ -9,6 +9,7 @@ use super::{Node, Scratch, push_node};
 pub(super) fn parse_char_class(
     bytes: &[u8],
     pos: &mut usize,
+    case_insensitive: bool,
     limits: CompileLimits,
     budget: &mut Budget,
     s: &mut Scratch<'_>,
@@ -161,6 +162,10 @@ pub(super) fn parse_char_class(
         s.temp_ranges.push(s.alloc, KenRange { lo: cp, hi: cp })?;
     }
 
+    if case_insensitive {
+        expand_ascii_case_ranges(s)?;
+    }
+
     // レンジをソート・正規化して s.ranges へ格納（[prog.class-normalized]）
     sort_ranges(s.temp_ranges.as_mut_slice());
     let range_start = s.ranges.len() as u32;
@@ -288,6 +293,90 @@ fn parse_named_class(bytes: &[u8], pos: &mut usize, s: &mut Scratch<'_>) -> Resu
 
     for &r in list {
         s.temp_ranges.push(s.alloc, r)?;
+    }
+    Ok(())
+}
+
+/// `i` フラグ有効時に ASCII 英字（`A`–`Z`・`a`–`z`）の単一文字を 2 レンジの `Node::Class` へ展開する。
+///
+/// 非 ASCII・非英字の場合は `Node::Char` をそのまま生成する。
+pub(super) fn push_char_atom(
+    cp: u32,
+    case_insensitive: bool,
+    atom_pos: usize,
+    limits: CompileLimits,
+    budget: &mut Budget,
+    s: &mut Scratch<'_>,
+) -> Result<u32, KenError> {
+    if case_insensitive {
+        let pair = if (b'A' as u32..=b'Z' as u32).contains(&cp) {
+            Some((cp, cp + 32))
+        } else if (b'a' as u32..=b'z' as u32).contains(&cp) {
+            Some((cp - 32, cp))
+        } else {
+            None
+        };
+        if let Some((upper, lower)) = pair {
+            let range_start = s.ranges.len() as u32;
+            push_range(
+                s,
+                KenRange {
+                    lo: upper,
+                    hi: upper,
+                },
+                limits,
+                budget,
+                atom_pos,
+            )?;
+            push_range(
+                s,
+                KenRange {
+                    lo: lower,
+                    hi: lower,
+                },
+                limits,
+                budget,
+                atom_pos,
+            )?;
+            return push_node(
+                s,
+                Node::Class {
+                    range_start,
+                    range_len: 2,
+                    negated: false,
+                },
+            );
+        }
+    }
+    push_node(s, Node::Char(cp))
+}
+
+fn expand_ascii_case_ranges(s: &mut Scratch<'_>) -> Result<(), KenError> {
+    let orig_len = s.temp_ranges.len();
+    for i in 0..orig_len {
+        let r = s.temp_ranges.as_slice()[i];
+        let u_lo = r.lo.max(u32::from(b'A'));
+        let u_hi = r.hi.min(u32::from(b'Z'));
+        if u_lo <= u_hi {
+            s.temp_ranges.push(
+                s.alloc,
+                KenRange {
+                    lo: u_lo + 32,
+                    hi: u_hi + 32,
+                },
+            )?;
+        }
+        let l_lo = r.lo.max(u32::from(b'a'));
+        let l_hi = r.hi.min(u32::from(b'z'));
+        if l_lo <= l_hi {
+            s.temp_ranges.push(
+                s.alloc,
+                KenRange {
+                    lo: l_lo - 32,
+                    hi: l_hi - 32,
+                },
+            )?;
+        }
     }
     Ok(())
 }

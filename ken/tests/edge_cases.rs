@@ -450,3 +450,68 @@ fn workspace_reuse_after_budget_exceeded_remains_consistent() {
 
     unsafe { compiled.destroy(&mut out_alloc) };
 }
+
+#[test]
+fn inline_flags_boundaries_and_scoping() {
+    let mut out_alloc = FailAtAlloc::new(None);
+    let mut scratch_alloc = FailAtAlloc::new(None);
+
+    // 1. (?i:a) は 2 レンジへ展開されるため max_ranges = 1 で LimitExceeded、2 で成功
+    let err = compile_into(
+        "(?i:a)",
+        CompileLimits {
+            max_ranges: 1,
+            ..CompileLimits::default()
+        },
+        &mut Budget::new(100_000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect_err("(?i:a) requires 2 ranges");
+    assert_eq!(err.kind, ErrorKind::LimitExceeded);
+    assert_eq!(err.rule_id(), "limit.compile");
+
+    let ok = compile_into(
+        "(?i:a)",
+        CompileLimits {
+            max_ranges: 2,
+            ..CompileLimits::default()
+        },
+        &mut Budget::new(100_000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect("(?i:a) with max_ranges=2 must succeed");
+    assert_eq!(ok.as_ref().ranges.len(), 2);
+    unsafe { ok.destroy(&mut out_alloc) };
+
+    // 2. スコープ復帰・逆順フラグ (?mi:...)・エスケープ文字 (?i:\x61)・[Z-a] の非一致確認
+    let cases: &[(&str, &str, bool)] = &[
+        ("^(?i:wav)_ok$", "WAV_OK", false),
+        ("^(?i:[Z-a])$", "B", false),
+        ("^(?i:[Z-a])$", "b", false),
+        ("^(?i:\\u{61})$", "A", true),
+        ("(?mi:^foo$)", "xx\nFOO\nyy", true),
+        ("(?m:^a$)\\n^b$", "a\nb", false),
+        ("(?m:^a$)\n(?m:^b$)", "a\nb", true),
+    ];
+    for &(pat, input, expected) in cases {
+        let compiled = compile_into(
+            pat,
+            CompileLimits::default(),
+            &mut Budget::new(100_000),
+            &mut out_alloc,
+            &mut scratch_alloc,
+        )
+        .unwrap_or_else(|e| panic!("compile failed for {pat}: {e:?}"));
+        let prog = compiled.as_ref();
+        let mut ws_buf = alloc_ws_buf(prog, false);
+        let ws = Workspace::from_buf(prog, false, &mut ws_buf).expect("ws init");
+        let matched = ken::is_match(prog, ws, input, &mut Budget::new(100_000))
+            .unwrap_or_else(|e| panic!("is_match failed for {pat}: {e:?}"));
+        assert_eq!(matched, expected, "pat={pat}, input={input:?}");
+        unsafe { compiled.destroy(&mut out_alloc) };
+    }
+    assert_eq!(out_alloc.live_bytes, 0);
+    assert_eq!(scratch_alloc.live_bytes, 0);
+}
