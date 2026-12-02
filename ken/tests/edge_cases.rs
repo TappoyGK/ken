@@ -390,3 +390,35 @@ fn deep_save_and_split_epsilon_chains_do_not_overflow_eps_stack() {
     assert_eq!(out_alloc.live_bytes, 0);
     assert_eq!(scratch_alloc.live_bytes, 0);
 }
+
+#[test]
+fn workspace_reuse_after_budget_exceeded_remains_consistent() {
+    let mut out_alloc = FailAtAlloc::new(None);
+    let mut scratch_alloc = FailAtAlloc::new(None);
+    let compiled = compile_into(
+        "(a+)(b)?",
+        CompileLimits::default(),
+        &mut Budget::new(100_000),
+        &mut out_alloc,
+        &mut scratch_alloc,
+    )
+    .expect("compile");
+    let prog = compiled.as_ref();
+    let mut ws_buf = alloc_ws_buf(prog, true);
+    let ws = Workspace::from_buf(prog, true, &mut ws_buf).expect("ws init");
+
+    // 予算 0 で途中打ち切りした後も、同じ Workspace で次の検索が正しく動くこと
+    let err = is_match(prog, ws, "aab", &mut Budget::new(0)).expect_err("must exceed budget");
+    assert_eq!(err.kind, ErrorKind::BudgetExceeded);
+
+    let err2 =
+        is_match(prog, ws, "aab", &mut Budget::new(0)).expect_err("must exceed budget again");
+    assert_eq!(err2.kind, ErrorKind::BudgetExceeded);
+
+    let sp = find(prog, ws, "aab", &mut Budget::new(100_000))
+        .expect("reuse after budget exceeded must succeed")
+        .expect("must match");
+    assert_eq!((sp.begin, sp.end), (0, 3));
+
+    unsafe { compiled.destroy(&mut out_alloc) };
+}

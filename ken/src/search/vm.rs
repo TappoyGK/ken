@@ -133,121 +133,126 @@ pub(crate) fn exec_search(
     best_slots[..slot_count].fill(UNSET);
 
     let mut pos = start_pos;
-    loop {
-        // 1. 新規スレッドの投入（未一致時のみ。full_match は start_pos == 0 でのみ投入）
-        let can_start = !matched && (!full || pos == start_pos);
-        if can_start {
-            if curr_len == 0 {
-                gen_id = next_gen(gen_id, visited);
-            }
-            work_slots[..slot_count].fill(UNSET);
-            add_epsilon_closure(
-                prog,
-                0,
-                pos,
-                bytes.len(),
-                slot_count,
-                want_captures,
-                budget,
-                gen_id,
-                visited,
-                curr_pcs,
-                curr_slots,
-                &mut curr_len,
-                work_slots,
-                eps_stack,
-            )?;
-        }
-
-        // 2. 現在位置で優先順にスレッドを処理
-        let is_eof = pos == bytes.len();
-        let (cp, char_len) = if is_eof {
-            (0u32, 0usize)
-        } else {
-            decode_valid_scalar(&bytes[pos..])
-        };
-
-        let mut next_len = 0usize;
-        gen_id = next_gen(gen_id, visited);
-
-        for tid in 0..curr_len {
-            let pc = curr_pcs[tid] as usize;
-            let inst = prog.insts[pc];
-            let t_slots = &curr_slots[tid * slot_count..(tid + 1) * slot_count];
-
-            if inst.op == KEN_OP_MATCH {
-                budget.consume(1)?;
-                if !full || is_eof {
-                    matched = true;
-                    best_slots[..slot_count].copy_from_slice(t_slots);
-                    // 最左優先: これより低優先のスレッドはすべて打ち切る
-                    break;
+    let loop_res: Result<(), KenError> = (|| {
+        loop {
+            // 1. 新規スレッドの投入（未一致時のみ。full_match は start_pos == 0 でのみ投入）
+            let can_start = !matched && (!full || pos == start_pos);
+            if can_start {
+                if curr_len == 0 {
+                    gen_id = next_gen(gen_id, visited);
                 }
-                continue;
-            }
-
-            if is_eof {
-                continue;
-            }
-
-            budget.consume(1)?;
-            let char_ok = match inst.op {
-                KEN_OP_CHAR => cp == inst.arg,
-                KEN_OP_ANY => cp != 0x000A,
-                KEN_OP_CLASS => {
-                    let start = inst.arg as usize;
-                    let len = inst.aux as usize;
-                    let in_set = class_contains(&prog.ranges[start..start + len], cp);
-                    if inst.flags == KEN_CLASS_NEGATED {
-                        !in_set
-                    } else {
-                        in_set
-                    }
-                }
-                _ => {
-                    debug_assert!(false, "unexpected opcode in active thread list");
-                    false
-                }
-            };
-
-            if char_ok {
-                work_slots[..slot_count].copy_from_slice(t_slots);
+                work_slots[..slot_count].fill(UNSET);
                 add_epsilon_closure(
                     prog,
-                    (pc + 1) as u32,
-                    pos + char_len,
+                    0,
+                    pos,
                     bytes.len(),
                     slot_count,
                     want_captures,
                     budget,
                     gen_id,
                     visited,
-                    next_pcs,
-                    next_slots,
-                    &mut next_len,
+                    curr_pcs,
+                    curr_slots,
+                    &mut curr_len,
                     work_slots,
                     eps_stack,
                 )?;
             }
-        }
 
-        core::mem::swap(&mut curr_pcs, &mut next_pcs);
-        core::mem::swap(&mut curr_slots, &mut next_slots);
-        curr_len = next_len;
+            // 2. 現在位置で優先順にスレッドを処理
+            let is_eof = pos == bytes.len();
+            let (cp, char_len) = if is_eof {
+                (0u32, 0usize)
+            } else {
+                decode_valid_scalar(&bytes[pos..])
+            };
 
-        if is_eof {
-            break;
-        }
-        if matched && curr_len == 0 {
-            break;
-        }
-        if full && curr_len == 0 {
-            break;
-        }
-        pos += char_len;
-    }
+            let mut next_len = 0usize;
+            gen_id = next_gen(gen_id, visited);
 
+            for tid in 0..curr_len {
+                let pc = curr_pcs[tid] as usize;
+                let inst = prog.insts[pc];
+                let t_slots = &curr_slots[tid * slot_count..(tid + 1) * slot_count];
+
+                if inst.op == KEN_OP_MATCH {
+                    budget.consume(1)?;
+                    if !full || is_eof {
+                        matched = true;
+                        best_slots[..slot_count].copy_from_slice(t_slots);
+                        // 最左優先: これより低優先のスレッドはすべて打ち切る
+                        break;
+                    }
+                    continue;
+                }
+
+                if is_eof {
+                    continue;
+                }
+
+                budget.consume(1)?;
+                let char_ok = match inst.op {
+                    KEN_OP_CHAR => cp == inst.arg,
+                    KEN_OP_ANY => cp != 0x000A,
+                    KEN_OP_CLASS => {
+                        let start = inst.arg as usize;
+                        let len = inst.aux as usize;
+                        let in_set = class_contains(&prog.ranges[start..start + len], cp);
+                        if inst.flags == KEN_CLASS_NEGATED {
+                            !in_set
+                        } else {
+                            in_set
+                        }
+                    }
+                    _ => {
+                        debug_assert!(false, "unexpected opcode in active thread list");
+                        false
+                    }
+                };
+
+                if char_ok {
+                    work_slots[..slot_count].copy_from_slice(t_slots);
+                    add_epsilon_closure(
+                        prog,
+                        (pc + 1) as u32,
+                        pos + char_len,
+                        bytes.len(),
+                        slot_count,
+                        want_captures,
+                        budget,
+                        gen_id,
+                        visited,
+                        next_pcs,
+                        next_slots,
+                        &mut next_len,
+                        work_slots,
+                        eps_stack,
+                    )?;
+                }
+            }
+
+            core::mem::swap(&mut curr_pcs, &mut next_pcs);
+            core::mem::swap(&mut curr_slots, &mut next_slots);
+            curr_len = next_len;
+
+            if is_eof {
+                break;
+            }
+            if matched && curr_len == 0 {
+                break;
+            }
+            if full && curr_len == 0 {
+                break;
+            }
+            pos += char_len;
+        }
+        Ok(())
+    })();
+
+    // エラーによる途中打ち切り時も含めて世代番号を必ず書き戻し、次回の再利用で visited が衝突しないようにする
     ws.gen_id = gen_id;
+    loop_res?;
 
     if !matched {
         return Ok(false);
