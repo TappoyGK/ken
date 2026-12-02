@@ -118,18 +118,18 @@ impl<T: Copy> RawVec<T> {
             self.cap.checked_mul(2).ok_or_else(|| {
                 KenError::new(
                     ErrorKind::OutOfMemory,
-                    "api.allocator",
+                    c"api.allocator",
                     None,
-                    "vector capacity overflow",
+                    c"vector capacity overflow",
                 )
             })?
         };
         let new_bytes = new_cap.checked_mul(elem_size).ok_or_else(|| {
             KenError::new(
                 ErrorKind::OutOfMemory,
-                "api.allocator",
+                c"api.allocator",
                 None,
-                "allocation size overflow",
+                c"allocation size overflow",
             )
         })?;
         let align = align_of::<T>();
@@ -137,9 +137,9 @@ impl<T: Copy> RawVec<T> {
         let new_ptr = NonNull::new(raw.cast::<T>()).ok_or_else(|| {
             KenError::new(
                 ErrorKind::OutOfMemory,
-                "api.allocator",
+                c"api.allocator",
                 None,
-                "allocator returned null",
+                c"allocator returned null",
             )
         })?;
         if self.len > 0 {

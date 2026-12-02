@@ -37,7 +37,7 @@ fn c_allocator() -> KenAllocator {
     }
 }
 
-pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
+pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> (u64, Option<String>) {
     let (limits, mut budget) = parse_limits_and_budget(&row.limits_spec);
     let mut err = KenCError {
         status: KenStatus::Match,
@@ -62,12 +62,13 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
                 &mut err,
             )
         };
-        if st == KenStatus::Match {
+        let msg = if st == KenStatus::Match {
             assert_eq!(row.result, "Match", "{}: C expected Match", case.id);
+            None
         } else {
-            assert_c_error(case, row, st, err);
-        }
-        return budget.remaining;
+            Some(assert_c_error(case, row, st, err))
+        };
+        return (budget.remaining, msg);
     }
 
     let pat_bytes = case.pattern.as_deref().expect("pattern bytes");
@@ -86,8 +87,8 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
         )
     };
     if pst != KenStatus::Match {
-        assert_c_error(case, row, pst, err);
-        return budget.remaining;
+        let msg = assert_c_error(case, row, pst, err);
+        return (budget.remaining, Some(msg));
     }
 
     let alloc = c_allocator();
@@ -120,7 +121,7 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
                 &mut err,
             )
         };
-        if st == KenStatus::Match {
+        let msg = if st == KenStatus::Match {
             let vst = unsafe { ken_program_validate(&compiled.program, &mut err) };
             assert_eq!(
                 vst,
@@ -130,10 +131,11 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
             );
             unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
             assert_eq!(row.result, "Match", "{}: C expected Match", case.id);
+            None
         } else {
-            assert_c_error(case, row, st, err);
-        }
-        return budget.remaining;
+            Some(assert_c_error(case, row, st, err))
+        };
+        return (budget.remaining, msg);
     }
 
     let mut comp_budget = Budget::new(1_000_000);
@@ -171,7 +173,7 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
             assert_eq!(row.value, "none", "{} C", case.id);
         }
         unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
-        return budget.remaining;
+        return (budget.remaining, None);
     }
 
     let input_bytes = case.input.as_deref().expect("input bytes");
@@ -200,13 +202,14 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
     };
     assert_eq!(wst, KenStatus::Match, "{}: C ws init failed", case.id);
 
+    let mut err_msg = None;
     match row.op.as_str() {
         "is_match" => {
             let st = unsafe { ken_is_match(&compiled.program, ws, input_u, &mut budget, &mut err) };
             match st {
                 KenStatus::Match => assert_eq!(row.result, "Match", "{} C", case.id),
                 KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
-                _ => assert_c_error(case, row, st, err),
+                _ => err_msg = Some(assert_c_error(case, row, st, err)),
             }
         }
         "full_match" => {
@@ -215,7 +218,7 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
             match st {
                 KenStatus::Match => assert_eq!(row.result, "Match", "{} C", case.id),
                 KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
-                _ => assert_c_error(case, row, st, err),
+                _ => err_msg = Some(assert_c_error(case, row, st, err)),
             }
         }
         "find" => {
@@ -241,7 +244,7 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
                     );
                 }
                 KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
-                _ => assert_c_error(case, row, st, err),
+                _ => err_msg = Some(assert_c_error(case, row, st, err)),
             }
         }
         "captures" => {
@@ -263,7 +266,7 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
                     assert_eq!(format_captures(&caps), row.value, "{} C", case.id);
                 }
                 KenStatus::NoMatch => assert_eq!(row.result, "NoMatch", "{} C", case.id),
-                _ => assert_c_error(case, row, st, err),
+                _ => err_msg = Some(assert_c_error(case, row, st, err)),
             }
         }
         "iter" => {
@@ -296,9 +299,9 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
                     }
                     KenStatus::NoMatch => break,
                     _ => {
-                        assert_c_error(case, row, st, err);
+                        let msg = assert_c_error(case, row, st, err);
                         unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
-                        return budget.remaining;
+                        return (budget.remaining, Some(msg));
                     }
                 }
             }
@@ -313,5 +316,5 @@ pub(crate) fn run_row_c_ffi(case: &SpecCase, row: &ExpectedRow) -> u64 {
     }
 
     unsafe { ken_compiled_program_destroy(&mut compiled, &alloc) };
-    budget.remaining
+    (budget.remaining, err_msg)
 }

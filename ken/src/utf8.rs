@@ -21,9 +21,9 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
             budget.consume(1)?;
             return Err(KenError::new(
                 ErrorKind::InvalidUtf8,
-                "utf8.only",
+                c"utf8.only",
                 Some(i),
-                "invalid UTF-8 leading byte",
+                c"invalid UTF-8 leading byte",
             ));
         };
 
@@ -34,9 +34,9 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
         if avail < count {
             return Err(KenError::new(
                 ErrorKind::InvalidUtf8,
-                "utf8.only",
+                c"utf8.only",
                 Some(i),
-                "truncated UTF-8 sequence",
+                c"truncated UTF-8 sequence",
             ));
         }
 
@@ -45,9 +45,9 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
             if (b & 0xC0) != 0x80 {
                 return Err(KenError::new(
                     ErrorKind::InvalidUtf8,
-                    "utf8.only",
+                    c"utf8.only",
                     Some(i),
-                    "invalid UTF-8 continuation byte",
+                    c"invalid UTF-8 continuation byte",
                 ));
             }
             cp = (cp << 6) | u32::from(b & 0x3F);
@@ -56,9 +56,9 @@ pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str
         if cp < min_cp || (0xD800..=0xDFFF).contains(&cp) || cp > 0x10FFFF {
             return Err(KenError::new(
                 ErrorKind::InvalidUtf8,
-                "utf8.only",
+                c"utf8.only",
                 Some(i),
-                "invalid Unicode scalar value in UTF-8",
+                c"invalid Unicode scalar value in UTF-8",
             ));
         }
 

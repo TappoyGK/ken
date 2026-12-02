@@ -72,9 +72,9 @@ impl Workspace {
         let layout = compute_layout(prog, with_captures).ok_or_else(|| {
             KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.validation",
+                c"api.validation",
                 None,
-                "workspace size overflow",
+                c"workspace size overflow",
             )
         })?;
         let align = Self::required_align();
@@ -82,9 +82,9 @@ impl Workspace {
         if !addr.is_multiple_of(align) || buf.len() < layout.total_size {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.validation",
+                c"api.validation",
                 None,
-                "workspace buffer too small or misaligned",
+                c"workspace buffer too small or misaligned",
             ));
         }
 
@@ -114,18 +114,18 @@ impl Workspace {
         let layout = compute_layout(prog, with_captures).ok_or_else(|| {
             KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.validation",
+                c"api.validation",
                 None,
-                "workspace size overflow",
+                c"workspace size overflow",
             )
         })?;
         let align = Self::required_align();
         if !(buf.as_ptr() as usize).is_multiple_of(align) || buf_len < layout.total_size {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "capi.validation",
+                c"capi.validation",
                 None,
-                "workspace buffer too small or misaligned",
+                c"workspace buffer too small or misaligned",
             ));
         }
         // SAFETY: 呼び出し側が `buf` の有効性を保証し、サイズ・アラインメントを検証済み。

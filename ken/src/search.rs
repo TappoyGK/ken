@@ -59,9 +59,9 @@ pub fn captures(
     if out_caps.len() < usize::from(prog.capture_count) {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "api.validation",
+            c"api.validation",
             None,
-            "capture output slice too small",
+            c"capture output slice too small",
         ));
     }
     exec_search(prog, ws, input, 0, false, true, budget, out_caps)
@@ -97,9 +97,9 @@ impl<'a> Cursor<'a> {
         if out_caps.len() < usize::from(self.prog.capture_count) {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "api.validation",
+                c"api.validation",
                 None,
-                "capture output slice too small",
+                c"capture output slice too small",
             ));
         }
         if self.done {

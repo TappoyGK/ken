@@ -111,18 +111,21 @@ pub enum ErrorKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KenError {
     pub kind: ErrorKind,
-    pub rule_id: &'static str,
     pub byte_offset: Option<usize>,
-    pub message: &'static str,
+    /* rule_id・message は非公開の静的 NUL 終端 UTF-8 文字列 */
 }
 
 impl KenError {
     pub const fn new(
         kind: ErrorKind,
-        rule_id: &'static str,
+        rule_id: &'static core::ffi::CStr,
         byte_offset: Option<usize>,
-        message: &'static str,
+        message: &'static core::ffi::CStr,
     ) -> Self;
+    pub const fn rule_id(&self) -> &'static str;
+    pub const fn message(&self) -> &'static str;
+    pub const fn rule_id_cstr(&self) -> &'static core::ffi::CStr;
+    pub const fn message_cstr(&self) -> &'static core::ffi::CStr;
 }
 ```
 

@@ -17,9 +17,9 @@ fn push_inst(
     if s.insts.len() as u32 >= limits.max_insts {
         return Err(KenError::new(
             ErrorKind::LimitExceeded,
-            "limit.compile",
+            c"limit.compile",
             None,
-            "maximum instruction count exceeded",
+            c"maximum instruction count exceeded",
         ));
     }
     budget.consume(1)?;
@@ -343,9 +343,9 @@ fn emit_repeat(
     if check_bound > limits.max_insts {
         return Err(KenError::new(
             ErrorKind::LimitExceeded,
-            "limit.compile",
+            c"limit.compile",
             None,
-            "quantifier expansion exceeds maximum instruction count",
+            c"quantifier expansion exceeds maximum instruction count",
         ));
     }
 

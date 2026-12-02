@@ -25,9 +25,9 @@ pub(crate) fn exec_search(
     if prog.insts.is_empty() || prog.capture_count == 0 {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "prog.invariants",
+            c"prog.invariants",
             None,
-            "invalid empty program or zero capture_count",
+            c"invalid empty program or zero capture_count",
         ));
     }
 
@@ -35,9 +35,9 @@ pub(crate) fn exec_search(
     if prog.insts.len() > layout.inst_count {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "api.validation",
+            c"api.validation",
             None,
-            "workspace initialized for smaller program",
+            c"workspace initialized for smaller program",
         ));
     }
     if want_captures
@@ -45,18 +45,18 @@ pub(crate) fn exec_search(
     {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "api.validation",
+            c"api.validation",
             None,
-            "workspace not initialized for captures",
+            c"workspace not initialized for captures",
         ));
     }
     let bytes = input.as_bytes();
     if start_pos > bytes.len() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "api.validation",
+            c"api.validation",
             None,
-            "start offset out of bounds",
+            c"start offset out of bounds",
         ));
     }
 
@@ -295,9 +295,9 @@ fn class_contains(ranges: &[KenRange], cp: u32) -> bool {
 const fn invalid_prog_err() -> KenError {
     KenError::new(
         ErrorKind::InvalidArgument,
-        "prog.invariants",
+        c"prog.invariants",
         None,
-        "invalid program instruction or operand",
+        c"invalid program instruction or operand",
     )
 }
 

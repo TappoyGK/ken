@@ -149,9 +149,9 @@ pub fn compile_into(
     if limits.max_insts == 0 || limits.max_captures == 0 {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "limit.compile",
+            c"limit.compile",
             None,
-            "max_insts and max_captures must be at least 1",
+            c"max_insts and max_captures must be at least 1",
         ));
     }
 
@@ -278,8 +278,8 @@ fn pack_compiled_program(
 const fn oom_err() -> KenError {
     KenError::new(
         ErrorKind::OutOfMemory,
-        "api.allocator",
+        c"api.allocator",
         None,
-        "allocator failed to allocate program block",
+        c"allocator failed to allocate program block",
     )
 }

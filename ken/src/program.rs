@@ -17,17 +17,17 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
     if inst_count == 0 || inst_count > u32::MAX as usize {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "prog.invariants",
+            c"prog.invariants",
             None,
-            "program must have at least one instruction",
+            c"program must have at least one instruction",
         ));
     }
     if prog.capture_count == 0 {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "prog.invariants",
+            c"prog.invariants",
             None,
-            "program capture_count must be at least 1",
+            c"program capture_count must be at least 1",
         ));
     }
     let max_slot = u32::from(prog.capture_count) * 2;
@@ -40,9 +40,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 if !has_next || !is_valid_scalar(inst.arg) {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "invalid CHAR instruction",
+                        c"invalid CHAR instruction",
                     ));
                 }
             }
@@ -50,9 +50,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 if !has_next {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "ANY instruction at end of program",
+                        c"ANY instruction at end of program",
                     ));
                 }
             }
@@ -63,9 +63,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "invalid CLASS instruction",
+                        c"invalid CLASS instruction",
                     ));
                 }
                 let start = inst.arg as usize;
@@ -73,17 +73,17 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 let end = start.checked_add(len).ok_or_else(|| {
                     KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "CLASS range overflow",
+                        c"CLASS range overflow",
                     )
                 })?;
                 if end > range_count {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "CLASS range out of bounds",
+                        c"CLASS range out of bounds",
                     ));
                 }
                 let slice = &prog.ranges[start..end];
@@ -91,9 +91,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                     if !is_valid_scalar(r.lo) || !is_valid_scalar(r.hi) || r.lo > r.hi {
                         return Err(KenError::new(
                             ErrorKind::InvalidArgument,
-                            "prog.class-normalized",
+                            c"prog.class-normalized",
                             None,
-                            "invalid character range",
+                            c"invalid character range",
                         ));
                     }
                     if idx > 0 {
@@ -101,9 +101,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                         if prev.hi.saturating_add(1) >= r.lo {
                             return Err(KenError::new(
                                 ErrorKind::InvalidArgument,
-                                "prog.class-normalized",
+                                c"prog.class-normalized",
                                 None,
-                                "character class ranges are not normalized",
+                                c"character class ranges are not normalized",
                             ));
                         }
                     }
@@ -116,9 +116,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "invalid SPLIT instruction",
+                        c"invalid SPLIT instruction",
                     ));
                 }
             }
@@ -126,9 +126,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 if (inst.arg as usize) >= inst_count {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "JUMP target out of bounds",
+                        c"JUMP target out of bounds",
                     ));
                 }
             }
@@ -136,9 +136,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 if !has_next || u32::from(inst.aux) >= max_slot {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "invalid SAVE instruction",
+                        c"invalid SAVE instruction",
                     ));
                 }
             }
@@ -146,9 +146,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 if !has_next || (inst.flags != KEN_ASSERT_START && inst.flags != KEN_ASSERT_END) {
                     return Err(KenError::new(
                         ErrorKind::InvalidArgument,
-                        "prog.invariants",
+                        c"prog.invariants",
                         None,
-                        "invalid ASSERT instruction",
+                        c"invalid ASSERT instruction",
                     ));
                 }
             }
@@ -156,9 +156,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
             _ => {
                 return Err(KenError::new(
                     ErrorKind::InvalidArgument,
-                    "prog.invariants",
+                    c"prog.invariants",
                     None,
-                    "unknown instruction opcode",
+                    c"unknown instruction opcode",
                 ));
             }
         }
@@ -172,9 +172,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
         let end = off.checked_add(len).ok_or_else(|| {
             KenError::new(
                 ErrorKind::InvalidArgument,
-                "prog.invariants",
+                c"prog.invariants",
                 None,
-                "group name offset overflow",
+                c"group name offset overflow",
             )
         })?;
         if len == 0
@@ -184,9 +184,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
         {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "prog.invariants",
+                c"prog.invariants",
                 None,
-                "invalid group name entry",
+                c"invalid group name entry",
             ));
         }
         let cur = &prog.name_bytes[off..end];
@@ -195,9 +195,9 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
         {
             return Err(KenError::new(
                 ErrorKind::InvalidArgument,
-                "prog.group-names",
+                c"prog.group-names",
                 None,
-                "group names are not strictly sorted",
+                c"group names are not strictly sorted",
             ));
         }
         prev_name = Some(cur);

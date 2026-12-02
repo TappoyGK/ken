@@ -30,9 +30,9 @@ pub(super) fn parse_pattern(
                 if depth > limits.max_depth {
                     return Err(KenError::new(
                         ErrorKind::LimitExceeded,
-                        "limit.compile",
+                        c"limit.compile",
                         Some(open_pos),
-                        "maximum group nesting depth exceeded",
+                        c"maximum group nesting depth exceeded",
                     ));
                 }
                 pos += 1;
@@ -41,9 +41,9 @@ pub(super) fn parse_pattern(
                     if pos >= bytes.len() {
                         return Err(KenError::new(
                             ErrorKind::SyntaxError,
-                            "syntax.group",
+                            c"syntax.group",
                             Some(open_pos),
-                            "unterminated group header",
+                            c"unterminated group header",
                         ));
                     }
                     match bytes[pos] {
@@ -60,9 +60,9 @@ pub(super) fn parse_pattern(
                             if pos >= bytes.len() {
                                 return Err(KenError::new(
                                     ErrorKind::SyntaxError,
-                                    "syntax.group",
+                                    c"syntax.group",
                                     Some(open_pos),
-                                    "unterminated named capture group",
+                                    c"unterminated named capture group",
                                 ));
                             }
                             let name_bytes = &bytes[name_start..pos];
@@ -75,9 +75,9 @@ pub(super) fn parse_pattern(
                                 if &s.name_bytes.as_slice()[off..off + len] == name_bytes {
                                     return Err(KenError::new(
                                         ErrorKind::SyntaxError,
-                                        "syntax.group",
+                                        c"syntax.group",
                                         Some(open_pos),
-                                        "duplicate capture group name",
+                                        c"duplicate capture group name",
                                     ));
                                 }
                             }
@@ -97,9 +97,9 @@ pub(super) fn parse_pattern(
                         _ => {
                             return Err(KenError::new(
                                 ErrorKind::SyntaxError,
-                                "syntax.group",
+                                c"syntax.group",
                                 Some(open_pos),
-                                "unsupported group construct",
+                                c"unsupported group construct",
                             ));
                         }
                     }
@@ -119,9 +119,9 @@ pub(super) fn parse_pattern(
                 let Some(frame) = s.frames.pop() else {
                     return Err(KenError::new(
                         ErrorKind::SyntaxError,
-                        "syntax.unmatched-delim",
+                        c"syntax.unmatched-delim",
                         Some(pos),
-                        "unmatched closing parenthesis",
+                        c"unmatched closing parenthesis",
                     ));
                 };
                 pos += 1;
@@ -165,9 +165,9 @@ pub(super) fn parse_pattern(
             b']' | b'}' => {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.unmatched-delim",
+                    c"syntax.unmatched-delim",
                     Some(pos),
-                    "unmatched closing delimiter",
+                    c"unmatched closing delimiter",
                 ));
             }
             b'*' | b'+' | b'?' | b'{' => {
@@ -176,9 +176,9 @@ pub(super) fn parse_pattern(
                 if s.item_stack.len() <= items_base {
                     return Err(KenError::new(
                         ErrorKind::SyntaxError,
-                        "syntax.quantifier",
+                        c"syntax.quantifier",
                         Some(q_pos),
-                        "quantifier has nothing to repeat",
+                        c"quantifier has nothing to repeat",
                     ));
                 }
                 let target_id = s.item_stack.pop().unwrap();
@@ -186,9 +186,9 @@ pub(super) fn parse_pattern(
                     Node::Anchor(_) | Node::Repeat { .. } => {
                         return Err(KenError::new(
                             ErrorKind::SyntaxError,
-                            "syntax.quantifier",
+                            c"syntax.quantifier",
                             Some(q_pos),
-                            "quantifier cannot apply to anchor or another quantifier",
+                            c"quantifier cannot apply to anchor or another quantifier",
                         ));
                     }
                     _ => {}
@@ -228,9 +228,9 @@ pub(super) fn parse_pattern(
     if let Some(unclosed) = s.frames.last() {
         return Err(KenError::new(
             ErrorKind::SyntaxError,
-            "syntax.unmatched-delim",
+            c"syntax.unmatched-delim",
             Some(unclosed.open_pos),
-            "unclosed parenthesis",
+            c"unclosed parenthesis",
         ));
     }
 
@@ -248,9 +248,9 @@ fn alloc_capture_index(
     if *capture_count >= limits.max_captures {
         return Err(KenError::new(
             ErrorKind::LimitExceeded,
-            "limit.compile",
+            c"limit.compile",
             Some(pos),
-            "maximum capture group count exceeded",
+            c"maximum capture group count exceeded",
         ));
     }
     let idx = *capture_count;
@@ -262,35 +262,35 @@ fn validate_group_name(name: &[u8], open_pos: usize, max_len: u16) -> Result<(),
     if name.is_empty() {
         return Err(KenError::new(
             ErrorKind::SyntaxError,
-            "syntax.group",
+            c"syntax.group",
             Some(open_pos),
-            "empty capture group name",
+            c"empty capture group name",
         ));
     }
     if name.len() > max_len as usize {
         return Err(KenError::new(
             ErrorKind::LimitExceeded,
-            "limit.compile",
+            c"limit.compile",
             Some(open_pos),
-            "capture group name exceeds maximum length",
+            c"capture group name exceeds maximum length",
         ));
     }
     let first = name[0];
     if !(first.is_ascii_alphabetic() || first == b'_') {
         return Err(KenError::new(
             ErrorKind::SyntaxError,
-            "syntax.group",
+            c"syntax.group",
             Some(open_pos),
-            "invalid capture group name start",
+            c"invalid capture group name start",
         ));
     }
     for &b in &name[1..] {
         if !(b.is_ascii_alphanumeric() || b == b'_') {
             return Err(KenError::new(
                 ErrorKind::SyntaxError,
-                "syntax.group",
+                c"syntax.group",
                 Some(open_pos),
-                "invalid character in capture group name",
+                c"invalid character in capture group name",
             ));
         }
     }
@@ -303,9 +303,9 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
     if *pos >= bytes.len() {
         return Err(KenError::new(
             ErrorKind::SyntaxError,
-            "escape.unknown",
+            c"escape.unknown",
             Some(esc_pos),
-            "trailing backslash at end of pattern",
+            c"trailing backslash at end of pattern",
         ));
     }
     let b = bytes[*pos];
@@ -320,9 +320,9 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
             if *pos >= bytes.len() || bytes[*pos] != b'{' {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "escape.common",
+                    c"escape.common",
                     Some(esc_pos),
-                    "expected '{' after \\u",
+                    c"expected '{' after \\u",
                 ));
             }
             *pos += 1; // '{' を消費
@@ -338,9 +338,9 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
                     _ => {
                         return Err(KenError::new(
                             ErrorKind::SyntaxError,
-                            "escape.common",
+                            c"escape.common",
                             Some(esc_pos),
-                            "invalid hex digit in \\u{...}",
+                            c"invalid hex digit in \\u{...}",
                         ));
                     }
                 };
@@ -348,9 +348,9 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
                 if digits > 6 {
                     return Err(KenError::new(
                         ErrorKind::SyntaxError,
-                        "escape.common",
+                        c"escape.common",
                         Some(esc_pos),
-                        "too many hex digits in \\u{...}",
+                        c"too many hex digits in \\u{...}",
                     ));
                 }
                 val = (val << 4) | nib;
@@ -359,18 +359,18 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
             if *pos >= bytes.len() || *pos == hex_start {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "escape.common",
+                    c"escape.common",
                     Some(esc_pos),
-                    "empty or unterminated \\u{...} escape",
+                    c"empty or unterminated \\u{...} escape",
                 ));
             }
             *pos += 1; // '}' を消費
             if val > 0x10FFFF || (0xD800..=0xDFFF).contains(&val) {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "escape.common",
+                    c"escape.common",
                     Some(esc_pos),
-                    "Unicode scalar value out of range in \\u{...}",
+                    c"Unicode scalar value out of range in \\u{...}",
                 ));
             }
             Ok(val)
@@ -379,9 +379,9 @@ pub(super) fn parse_escape(bytes: &[u8], pos: &mut usize) -> Result<u32, KenErro
         | b'?' | b'-' | b'"' => Ok(u32::from(b)),
         _ => Err(KenError::new(
             ErrorKind::SyntaxError,
-            "escape.unknown",
+            c"escape.unknown",
             Some(esc_pos),
-            "unknown escape sequence",
+            c"unknown escape sequence",
         )),
     }
 }
@@ -398,18 +398,18 @@ fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option
             if *pos >= bytes.len() {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.unmatched-delim",
+                    c"syntax.unmatched-delim",
                     Some(q_pos),
-                    "unclosed quantifier brace",
+                    c"unclosed quantifier brace",
                 ));
             }
             let min = parse_u32_digits(bytes, pos, q_pos)?;
             if *pos >= bytes.len() {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.unmatched-delim",
+                    c"syntax.unmatched-delim",
                     Some(q_pos),
-                    "unclosed quantifier brace",
+                    c"unclosed quantifier brace",
                 ));
             }
             if bytes[*pos] == b'}' {
@@ -419,18 +419,18 @@ fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option
             if bytes[*pos] != b',' {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.quantifier",
+                    c"syntax.quantifier",
                     Some(q_pos),
-                    "invalid character in quantifier brace",
+                    c"invalid character in quantifier brace",
                 ));
             }
             *pos += 1; // ',' を消費
             if *pos >= bytes.len() {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.unmatched-delim",
+                    c"syntax.unmatched-delim",
                     Some(q_pos),
-                    "unclosed quantifier brace",
+                    c"unclosed quantifier brace",
                 ));
             }
             if bytes[*pos] == b'}' {
@@ -441,26 +441,26 @@ fn parse_quantifier_bounds(bytes: &[u8], pos: &mut usize) -> Result<(u32, Option
             if *pos >= bytes.len() {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.unmatched-delim",
+                    c"syntax.unmatched-delim",
                     Some(q_pos),
-                    "unclosed quantifier brace",
+                    c"unclosed quantifier brace",
                 ));
             }
             if bytes[*pos] != b'}' {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.quantifier",
+                    c"syntax.quantifier",
                     Some(q_pos),
-                    "expected '}' in quantifier",
+                    c"expected '}' in quantifier",
                 ));
             }
             *pos += 1;
             if min > max {
                 return Err(KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.quantifier",
+                    c"syntax.quantifier",
                     Some(q_pos),
-                    "quantifier minimum exceeds maximum",
+                    c"quantifier minimum exceeds maximum",
                 ));
             }
             Ok((min, Some(max)))
@@ -480,9 +480,9 @@ fn parse_u32_digits(bytes: &[u8], pos: &mut usize, q_pos: usize) -> Result<u32, 
             .ok_or_else(|| {
                 KenError::new(
                     ErrorKind::SyntaxError,
-                    "syntax.quantifier",
+                    c"syntax.quantifier",
                     Some(q_pos),
-                    "quantifier bound overflow",
+                    c"quantifier bound overflow",
                 )
             })?;
         *pos += 1;
@@ -490,9 +490,9 @@ fn parse_u32_digits(bytes: &[u8], pos: &mut usize, q_pos: usize) -> Result<u32, 
     if *pos == start {
         return Err(KenError::new(
             ErrorKind::SyntaxError,
-            "syntax.quantifier",
+            c"syntax.quantifier",
             Some(q_pos),
-            "expected digits in quantifier",
+            c"expected digits in quantifier",
         ));
     }
     Ok(val)
@@ -523,9 +523,9 @@ pub(super) fn sort_and_check_group_names(s: &mut Scratch<'_>) -> Result<(), KenE
                 core::cmp::Ordering::Equal => {
                     return Err(KenError::new(
                         ErrorKind::SyntaxError,
-                        "syntax.group",
+                        c"syntax.group",
                         None,
-                        "duplicate capture group name",
+                        c"duplicate capture group name",
                     ));
                 }
                 core::cmp::Ordering::Less => break,

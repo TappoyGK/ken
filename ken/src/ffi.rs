@@ -130,44 +130,20 @@ fn error_kind_to_status(kind: ErrorKind) -> KenStatus {
     }
 }
 
-fn rule_id_cstr(rule_id: &str) -> *const c_char {
-    match rule_id {
-        "utf8.only" => c"utf8.only".as_ptr(),
-        "escape.common" => c"escape.common".as_ptr(),
-        "escape.unknown" => c"escape.unknown".as_ptr(),
-        "syntax.group" => c"syntax.group".as_ptr(),
-        "syntax.unmatched-delim" => c"syntax.unmatched-delim".as_ptr(),
-        "syntax.quantifier" => c"syntax.quantifier".as_ptr(),
-        "class.syntax" => c"class.syntax".as_ptr(),
-        "class.named" => c"class.named".as_ptr(),
-        "limit.compile" => c"limit.compile".as_ptr(),
-        "budget.model" => c"budget.model".as_ptr(),
-        "prog.invariants" => c"prog.invariants".as_ptr(),
-        "prog.class-normalized" => c"prog.class-normalized".as_ptr(),
-        "prog.group-names" => c"prog.group-names".as_ptr(),
-        "api.allocator" => c"api.allocator".as_ptr(),
-        "api.validation" | "capi.validation" => c"capi.validation".as_ptr(),
-        _ => c"error.kinds".as_ptr(),
-    }
-}
-
 pub(super) fn write_error(out_err: *mut KenCError, err: KenError) -> KenStatus {
     let status = error_kind_to_status(err.kind);
     if !out_err.is_null() {
-        let msg = match err.kind {
-            ErrorKind::SyntaxError => c"pattern syntax error".as_ptr(),
-            ErrorKind::InvalidUtf8 => c"invalid UTF-8 input".as_ptr(),
-            ErrorKind::LimitExceeded => c"compile limit exceeded".as_ptr(),
-            ErrorKind::BudgetExceeded => c"execution budget exceeded".as_ptr(),
-            ErrorKind::OutOfMemory => c"out of memory".as_ptr(),
-            ErrorKind::InvalidArgument => c"invalid argument".as_ptr(),
+        let rule_id = if err.rule_id_cstr() == c"api.validation" {
+            c"capi.validation"
+        } else {
+            err.rule_id_cstr()
         };
         // SAFETY: 呼び出し側が有効な `out_err` ポインタを渡している。
         unsafe {
             out_err.write(KenCError {
                 status,
-                rule_id: rule_id_cstr(err.rule_id),
-                message: msg,
+                rule_id: rule_id.as_ptr(),
+                message: err.message_cstr().as_ptr(),
                 has_offset: err.byte_offset.is_some(),
                 byte_offset: err.byte_offset.unwrap_or(0),
             });
@@ -181,9 +157,9 @@ pub(super) fn invalid_arg(out_err: *mut KenCError) -> KenStatus {
         out_err,
         KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "invalid argument",
+            c"invalid argument",
         ),
     )
 }
@@ -196,42 +172,42 @@ pub(super) unsafe fn program_to_ref<'a>(
     if prog.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "null program pointer",
+            c"null program pointer",
         ));
     }
     let p = unsafe { &*prog };
     if p.inst_count == 0 || p.insts.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "invalid instructions slice",
+            c"invalid instructions slice",
         ));
     }
     if p.range_count > 0 && p.ranges.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "null ranges pointer with non-zero count",
+            c"null ranges pointer with non-zero count",
         ));
     }
     if p.group_name_count > 0 && p.group_names.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "null group_names pointer with non-zero count",
+            c"null group_names pointer with non-zero count",
         ));
     }
     if p.name_bytes_len > 0 && p.name_bytes.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "null name_bytes pointer with non-zero len",
+            c"null name_bytes pointer with non-zero len",
         ));
     }
     let insts = unsafe { core::slice::from_raw_parts(p.insts, p.inst_count as usize) };
@@ -268,9 +244,9 @@ pub(super) unsafe fn utf8_to_str<'a>(u: KenUtf8) -> Result<&'a str, KenError> {
     if u.bytes.is_null() {
         return Err(KenError::new(
             ErrorKind::InvalidArgument,
-            "capi.validation",
+            c"capi.validation",
             None,
-            "null UTF-8 pointer with non-zero len",
+            c"null UTF-8 pointer with non-zero len",
         ));
     }
     let bytes = unsafe { core::slice::from_raw_parts(u.bytes, u.len) };
