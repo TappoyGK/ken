@@ -17,6 +17,7 @@ use ken::{
 };
 
 use ffi_runner::run_row_c_ffi;
+pub(crate) use parser::{ExpectedRow, SpecCase};
 use parser::{collect_spec_rules, parse_cases_file, parse_index_table, repo_root};
 use rust_runner::run_row;
 
@@ -38,22 +39,6 @@ unsafe impl Allocator for StdAlloc {
         let layout = Layout::from_size_align(size, align).expect("valid layout");
         unsafe { dealloc(ptr, layout) }
     }
-}
-
-pub(crate) struct ExpectedRow {
-    pub(crate) op: String,
-    pub(crate) limits_spec: String,
-    pub(crate) result: String,
-    pub(crate) value: String,
-}
-
-pub(crate) struct SpecCase {
-    pub(crate) id: String,
-    pub(crate) main_rule: String,
-    pub(crate) expected_rule: Option<String>,
-    pub(crate) pattern: Option<Vec<u8>>,
-    pub(crate) input: Option<Vec<u8>>,
-    pub(crate) rows: Vec<ExpectedRow>,
 }
 
 pub(crate) fn parse_limits_and_budget(spec: &str) -> (CompileLimits, Budget) {

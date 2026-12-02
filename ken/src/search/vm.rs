@@ -23,41 +23,49 @@ pub(crate) fn exec_search(
     out_caps: &mut [Capture],
 ) -> Result<bool, KenError> {
     if prog.insts.is_empty() || prog.capture_count == 0 {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"prog.invariants",
-            None,
-            c"invalid empty program or zero capture_count",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"prog.invariants",
+                None,
+                c"invalid empty program or zero capture_count",
+            )
+        });
     }
 
     let layout = ws.layout;
     if prog.insts.len() > layout.inst_count {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"workspace initialized for smaller program",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"workspace initialized for smaller program",
+            )
+        });
     }
     if want_captures
         && (!layout.with_captures || usize::from(prog.capture_count) * 2 > layout.slot_count)
     {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"workspace not initialized for captures",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"workspace not initialized for captures",
+            )
+        });
     }
     let bytes = input.as_bytes();
     if start_pos > bytes.len() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"start offset out of bounds",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"start offset out of bounds",
+            )
+        });
     }
 
     let slot_count = if want_captures {
@@ -291,14 +299,16 @@ fn class_contains(ranges: &[KenRange], cp: u32) -> bool {
     false
 }
 
+const INVALID_PROG_ERR: KenError = KenError::new(
+    ErrorKind::InvalidArgument,
+    c"prog.invariants",
+    None,
+    c"invalid program instruction or operand",
+);
+
 #[inline]
 const fn invalid_prog_err() -> KenError {
-    KenError::new(
-        ErrorKind::InvalidArgument,
-        c"prog.invariants",
-        None,
-        c"invalid program instruction or operand",
-    )
+    INVALID_PROG_ERR
 }
 
 #[allow(clippy::too_many_arguments)]

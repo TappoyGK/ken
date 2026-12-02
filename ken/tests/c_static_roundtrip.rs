@@ -2,10 +2,12 @@
 //! `compile_into` → `write_c_static` → C23 静的埋め込み → `clang -std=c23` リンク実行による
 //! 往復検証（結果・キャプチャ・反復・名前解決・残り予算・詳細診断の一致）を行う。
 
+#[path = "spec_cases/parser.rs"]
+mod parser;
+
 use std::alloc::{Layout, alloc, dealloc};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
 use ken::{
@@ -13,6 +15,8 @@ use ken::{
     captures, compile_into, find, full_match, group_index, is_match, validate_program,
     validate_utf8, write_c_static,
 };
+
+use parser::{parse_cases_file, parse_index_table, repo_root};
 
 struct StdAlloc;
 
@@ -32,141 +36,6 @@ unsafe impl Allocator for StdAlloc {
         let layout = Layout::from_size_align(size, align).expect("valid layout");
         unsafe { dealloc(ptr, layout) }
     }
-}
-
-struct ExpectedRow {
-    op: String,
-    limits_spec: String,
-    result: String,
-}
-
-struct SpecCase {
-    id: String,
-    pattern: Option<Vec<u8>>,
-    input: Option<Vec<u8>>,
-    rows: Vec<ExpectedRow>,
-}
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root")
-        .to_path_buf()
-}
-
-fn parse_index_paths(md: &str) -> Vec<String> {
-    let mut paths = Vec::new();
-    let mut in_section = false;
-    for line in md.lines() {
-        if line.starts_with("## 分類と件数") {
-            in_section = true;
-            continue;
-        }
-        if in_section && line.starts_with("## ") {
-            break;
-        }
-        if in_section && line.starts_with('|') {
-            let cols: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
-            if cols.len() >= 5 && cols[1] != "分野" && !cols[1].starts_with("---") {
-                let file_col = cols[2];
-                let start = file_col.find('(').expect("link start") + 1;
-                let end = file_col.find(')').expect("link end");
-                paths.push(file_col[start..end].to_string());
-            }
-        }
-    }
-    paths
-}
-
-fn parse_hex_bytes(s: &str) -> Vec<u8> {
-    let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(clean.len().is_multiple_of(2), "odd hex length: {s}");
-    (0..clean.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).expect("valid hex byte"))
-        .collect()
-}
-
-fn parse_cases_file(text: &str) -> Vec<SpecCase> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut cases = Vec::new();
-    let mut i = 0usize;
-    while i < lines.len() {
-        if let Some(heading) = lines[i].strip_prefix("### ") {
-            let id = heading
-                .split_whitespace()
-                .next()
-                .expect("case id")
-                .to_string();
-            i += 1;
-            let mut pattern = None;
-            let mut input = None;
-            let mut rows = Vec::new();
-            while i < lines.len() && !lines[i].starts_with("### ") {
-                let line = lines[i];
-                if line == "**パターン：**"
-                    || line == "**パターン（16進数）：**"
-                    || line == "**入力：**"
-                    || line == "**入力（16進数）：**"
-                {
-                    let label = line;
-                    i += 1;
-                    while i < lines.len() && lines[i].trim().is_empty() {
-                        i += 1;
-                    }
-                    assert!(i < lines.len() && lines[i].starts_with("```"));
-                    i += 1;
-                    let mut buf = String::new();
-                    let mut first = true;
-                    while i < lines.len() && !lines[i].starts_with("```") {
-                        if !first {
-                            buf.push('\n');
-                        }
-                        buf.push_str(lines[i]);
-                        first = false;
-                        i += 1;
-                    }
-                    i += 1;
-                    match label {
-                        "**パターン：**" => pattern = Some(buf.into_bytes()),
-                        "**パターン（16進数）：**" => {
-                            pattern = Some(parse_hex_bytes(&buf))
-                        }
-                        "**入力：**" => input = Some(buf.into_bytes()),
-                        "**入力（16進数）：**" => input = Some(parse_hex_bytes(&buf)),
-                        _ => unreachable!(),
-                    }
-                } else if line == "**期待結果：**" {
-                    i += 1;
-                    while i < lines.len() && lines[i].trim().is_empty() {
-                        i += 1;
-                    }
-                    while i < lines.len() && lines[i].starts_with('|') {
-                        let cols: Vec<&str> = lines[i].split('|').map(|s| s.trim()).collect();
-                        if cols.len() >= 5 && cols[1] != "操作" && !cols[1].starts_with("---") {
-                            rows.push(ExpectedRow {
-                                op: cols[1].trim_matches('`').to_string(),
-                                limits_spec: cols[2].trim_matches('`').to_string(),
-                                result: cols[3].trim_matches('`').to_string(),
-                            });
-                        }
-                        i += 1;
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            cases.push(SpecCase {
-                id,
-                pattern,
-                input,
-                rows,
-            });
-        } else {
-            i += 1;
-        }
-    }
-    cases
 }
 
 fn parse_limits_and_budget(spec: &str) -> (CompileLimits, Budget) {
@@ -291,17 +160,29 @@ fn c_static_roundtrip_all_spec_cases() {
     assert!(status.success(), "cargo build for ken-ffi failed");
 
     let index_md = fs::read_to_string(root.join("docs/spec-cases.md")).expect("read index");
-    let rel_paths = parse_index_paths(&index_md);
+    let index_entries = parse_index_table(&index_md);
+    assert!(!index_entries.is_empty(), "index table must not be empty");
 
     let mut c_defs = String::new();
     let mut c_body = String::new();
     let mut pat_idx = 0usize;
     let mut row_count = 0usize;
+    let mut expected_search_rows = 0usize;
 
-    for rel_path in rel_paths {
+    for (rel_path, _prefix, expected_case_count) in index_entries {
         let text = fs::read_to_string(root.join("docs").join(&rel_path)).expect("read case file");
         let cases = parse_cases_file(&text);
+        assert_eq!(
+            cases.len(),
+            expected_case_count,
+            "case count mismatch in {rel_path}"
+        );
         for case in &cases {
+            expected_search_rows += case
+                .rows
+                .iter()
+                .filter(|r| r.op != "validate_utf8" && r.op != "compile")
+                .count();
             let Some(pat_bytes) = case.pattern.as_deref() else {
                 continue;
             };
@@ -576,8 +457,12 @@ fn c_static_roundtrip_all_spec_cases() {
     }
 
     assert!(
-        row_count >= 15,
-        "expected at least 15 search/group_index rows, got {row_count}"
+        expected_search_rows > 0,
+        "spec-cases must contain search rows"
+    );
+    assert_eq!(
+        row_count, expected_search_rows,
+        "roundtrip row count must match all search/group_index rows in spec-cases"
     );
 
     let c_src = format!(

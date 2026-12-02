@@ -23,20 +23,26 @@ pub(super) fn parse_char_class(
     };
 
     if *pos >= bytes.len() {
-        return Err(KenError::new(
-            ErrorKind::SyntaxError,
-            c"syntax.unmatched-delim",
-            Some(open_pos),
-            c"unclosed character class",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::SyntaxError,
+                c"syntax.unmatched-delim",
+                None,
+                c"unclosed character class",
+            )
+        }
+        .with_offset(Some(open_pos)));
     }
     if bytes[*pos] == b']' {
-        return Err(KenError::new(
-            ErrorKind::SyntaxError,
-            c"class.syntax",
-            Some(open_pos),
-            c"empty character class",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::SyntaxError,
+                c"class.syntax",
+                None,
+                c"empty character class",
+            )
+        }
+        .with_offset(Some(open_pos)));
     }
 
     s.temp_ranges.clear();
@@ -80,38 +86,50 @@ pub(super) fn parse_char_class(
             }
             // 直前が名前付きクラスや既に範囲だった場合は構文エラー（例: [a-c-e], [[:digit:]-z]）
             let Some((lo, lo_pos)) = prev_single.take() else {
-                return Err(KenError::new(
-                    ErrorKind::SyntaxError,
-                    c"class.syntax",
-                    Some(item_pos),
-                    c"invalid range endpoint in character class",
-                ));
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::SyntaxError,
+                        c"class.syntax",
+                        None,
+                        c"invalid range endpoint in character class",
+                    )
+                }
+                .with_offset(Some(item_pos)));
             };
             *pos += 1; // '-' を消費
             if *pos >= bytes.len() {
-                return Err(KenError::new(
-                    ErrorKind::SyntaxError,
-                    c"syntax.unmatched-delim",
-                    Some(open_pos),
-                    c"unclosed character class",
-                ));
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::SyntaxError,
+                        c"syntax.unmatched-delim",
+                        None,
+                        c"unclosed character class",
+                    )
+                }
+                .with_offset(Some(open_pos)));
             }
             if bytes[*pos] == b'[' && *pos + 1 < bytes.len() && bytes[*pos + 1] == b':' {
-                return Err(KenError::new(
-                    ErrorKind::SyntaxError,
-                    c"class.syntax",
-                    Some(item_pos),
-                    c"named class cannot be range endpoint",
-                ));
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::SyntaxError,
+                        c"class.syntax",
+                        None,
+                        c"named class cannot be range endpoint",
+                    )
+                }
+                .with_offset(Some(item_pos)));
             }
             let hi = parse_class_atom(bytes, pos)?;
             if lo > hi {
-                return Err(KenError::new(
-                    ErrorKind::SyntaxError,
-                    c"class.syntax",
-                    Some(lo_pos),
-                    c"character range out of order",
-                ));
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::SyntaxError,
+                        c"class.syntax",
+                        None,
+                        c"character range out of order",
+                    )
+                }
+                .with_offset(Some(lo_pos)));
             }
             s.temp_ranges.push(s.alloc, KenRange { lo, hi })?;
             prev_was_range_or_named = true;
@@ -127,12 +145,15 @@ pub(super) fn parse_char_class(
     }
 
     if *pos >= bytes.len() || bytes[*pos] != b']' {
-        return Err(KenError::new(
-            ErrorKind::SyntaxError,
-            c"syntax.unmatched-delim",
-            Some(open_pos),
-            c"unclosed character class",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::SyntaxError,
+                c"syntax.unmatched-delim",
+                None,
+                c"unclosed character class",
+            )
+        }
+        .with_offset(Some(open_pos)));
     }
     *pos += 1; // ']' を消費
 
@@ -167,12 +188,15 @@ pub(super) fn parse_char_class(
 
     let range_len = (s.ranges.len() as u32) - range_start;
     if range_len == 0 || range_len > u32::from(u16::MAX) {
-        return Err(KenError::new(
-            ErrorKind::LimitExceeded,
-            c"limit.compile",
-            Some(open_pos),
-            c"character class range count exceeded",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::LimitExceeded,
+                c"limit.compile",
+                None,
+                c"character class range count exceeded",
+            )
+        }
+        .with_offset(Some(open_pos)));
     }
 
     push_node(
@@ -203,12 +227,15 @@ fn parse_named_class(bytes: &[u8], pos: &mut usize, s: &mut Scratch<'_>) -> Resu
         *pos += 1;
     }
     if *pos + 1 >= bytes.len() {
-        return Err(KenError::new(
-            ErrorKind::SyntaxError,
-            c"class.named",
-            Some(start_pos),
-            c"unterminated named character class",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::SyntaxError,
+                c"class.named",
+                None,
+                c"unterminated named character class",
+            )
+        }
+        .with_offset(Some(start_pos)));
     }
     let name = &bytes[name_start..*pos];
     *pos += 2; // ":]" を消費
@@ -247,12 +274,15 @@ fn parse_named_class(bytes: &[u8], pos: &mut usize, s: &mut Scratch<'_>) -> Resu
         ],
         b"ascii" => &[KenRange { lo: 0x00, hi: 0x7F }],
         _ => {
-            return Err(KenError::new(
-                ErrorKind::SyntaxError,
-                c"class.named",
-                Some(start_pos),
-                c"unknown named character class",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::SyntaxError,
+                    c"class.named",
+                    None,
+                    c"unknown named character class",
+                )
+            }
+            .with_offset(Some(start_pos)));
         }
     };
 
@@ -270,12 +300,15 @@ fn push_range(
     pos: usize,
 ) -> Result<(), KenError> {
     if s.ranges.len() as u32 >= limits.max_ranges {
-        return Err(KenError::new(
-            ErrorKind::LimitExceeded,
-            c"limit.compile",
-            Some(pos),
-            c"maximum character class ranges exceeded",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::LimitExceeded,
+                c"limit.compile",
+                None,
+                c"maximum character class ranges exceeded",
+            )
+        }
+        .with_offset(Some(pos)));
     }
     budget.consume(1)?;
     s.ranges.push(s.alloc, r)

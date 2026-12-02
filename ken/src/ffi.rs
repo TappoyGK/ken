@@ -155,12 +155,14 @@ pub(super) fn write_error(out_err: *mut KenCError, err: KenError) -> KenStatus {
 pub(super) fn invalid_arg(out_err: *mut KenCError) -> KenStatus {
     write_error(
         out_err,
-        KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"invalid argument",
-        ),
+        const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"invalid argument",
+            )
+        },
     )
 }
 
@@ -170,45 +172,55 @@ pub(super) unsafe fn program_to_ref<'a>(
     prog: *const KenProgram,
 ) -> Result<ProgramRef<'a>, KenError> {
     if prog.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"null program pointer",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"null program pointer",
+            )
+        });
     }
     let p = unsafe { &*prog };
     if p.inst_count == 0 || p.insts.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"invalid instructions slice",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"invalid instructions slice",
+            )
+        });
     }
     if p.range_count > 0 && p.ranges.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"null ranges pointer with non-zero count",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"null ranges pointer with non-zero count",
+            )
+        });
     }
     if p.group_name_count > 0 && p.group_names.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"null group_names pointer with non-zero count",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"null group_names pointer with non-zero count",
+            )
+        });
     }
     if p.name_bytes_len > 0 && p.name_bytes.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"null name_bytes pointer with non-zero len",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"null name_bytes pointer with non-zero len",
+            )
+        });
     }
     let insts = unsafe { core::slice::from_raw_parts(p.insts, p.inst_count as usize) };
     let ranges = if p.range_count == 0 {
@@ -242,12 +254,14 @@ pub(super) unsafe fn utf8_to_str<'a>(u: KenUtf8) -> Result<&'a str, KenError> {
         return Ok("");
     }
     if u.bytes.is_null() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"capi.validation",
-            None,
-            c"null UTF-8 pointer with non-zero len",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"capi.validation",
+                None,
+                c"null UTF-8 pointer with non-zero len",
+            )
+        });
     }
     let bytes = unsafe { core::slice::from_raw_parts(u.bytes, u.len) };
     Ok(unsafe { core::str::from_utf8_unchecked(bytes) })

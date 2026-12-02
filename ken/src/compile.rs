@@ -147,12 +147,14 @@ pub fn compile_into(
     scratch_alloc: &mut dyn Allocator,
 ) -> Result<CompiledProgram, KenError> {
     if limits.max_insts == 0 || limits.max_captures == 0 {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"limit.compile",
-            None,
-            c"max_insts and max_captures must be at least 1",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"limit.compile",
+                None,
+                c"max_insts and max_captures must be at least 1",
+            )
+        });
     }
 
     let mut s = Scratch::new(scratch_alloc);
@@ -276,10 +278,12 @@ fn pack_compiled_program(
 
 #[inline]
 const fn oom_err() -> KenError {
-    KenError::new(
-        ErrorKind::OutOfMemory,
-        c"api.allocator",
-        None,
-        c"allocator failed to allocate program block",
-    )
+    const {
+        KenError::new(
+            ErrorKind::OutOfMemory,
+            c"api.allocator",
+            None,
+            c"allocator failed to allocate program block",
+        )
+    }
 }

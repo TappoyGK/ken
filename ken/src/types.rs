@@ -104,12 +104,14 @@ impl Budget {
     #[inline]
     pub(crate) fn consume(&mut self, units: u64) -> Result<(), KenError> {
         if self.remaining < units {
-            return Err(KenError::new(
-                ErrorKind::BudgetExceeded,
-                c"budget.model",
-                None,
-                c"execution budget exceeded",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::BudgetExceeded,
+                    c"budget.model",
+                    None,
+                    c"execution budget exceeded",
+                )
+            });
         }
         self.remaining -= units;
         Ok(())
@@ -190,22 +192,25 @@ impl KenError {
         }
     }
 
+    /// バイトオフセットを差し替えた診断エラーを返す。
+    #[inline]
+    pub const fn with_offset(mut self, byte_offset: Option<usize>) -> Self {
+        self.byte_offset = byte_offset;
+        self
+    }
+
     /// 仕様規則 ID を UTF-8 文字列として返す。
     #[inline]
     pub const fn rule_id(&self) -> &'static str {
-        match self.rule_id.to_str() {
-            Ok(s) => s,
-            Err(_) => unreachable!(),
-        }
+        // SAFETY: `KenError::new` で有効な UTF-8 であることを検証済み。
+        unsafe { core::str::from_utf8_unchecked(self.rule_id.to_bytes()) }
     }
 
     /// 診断メッセージを UTF-8 文字列として返す。
     #[inline]
     pub const fn message(&self) -> &'static str {
-        match self.message.to_str() {
-            Ok(s) => s,
-            Err(_) => unreachable!(),
-        }
+        // SAFETY: `KenError::new` で有効な UTF-8 であることを検証済み。
+        unsafe { core::str::from_utf8_unchecked(self.message.to_bytes()) }
     }
 
     /// 仕様規則 ID を NUL 終端の静的文字列として返す。

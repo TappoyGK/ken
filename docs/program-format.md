@@ -105,38 +105,36 @@ Ken のコンパイラが生成した `Program` は常にこれらを満たす�
 
 ## 5. C の `static const` 埋め込み写像
 
-**[prog.c-static]** Suz コンパイラが定数パターンを生成 C へ埋め込む際は、上記 4 配列を `static const` 配列として出力し、不変の `KenProgram` 記述子から参照する。
+**[prog.c-static]** Suz コンパイラが定数パターンを生成 C へ埋め込む際は、上記 4 配列を `static const` 配列として出力し、不変の `KenProgram` 記述子から参照する。以下は `[0-9]+` を `ident = "pat0"` で `ken::write_c_static` に渡したときの実際の出力である。
 
 ```c
 static const KenInst pat0_insts[] = {
-    { KEN_OP_SAVE,  0, 0, 0 },
-    { KEN_OP_CLASS, 0, 1, 0 },
-    { KEN_OP_SPLIT, 1, 0, 1 },
-    { KEN_OP_SAVE,  0, 1, 0 },
-    { KEN_OP_MATCH, 0, 0, 0 },
+    { KEN_OP_SAVE, 0, 0, 0U },
+    { KEN_OP_CLASS, 0, 1, 0U },
+    { KEN_OP_SPLIT, 1, 0, 1U },
+    { KEN_OP_SAVE, 0, 1, 0U },
+    { KEN_OP_MATCH, 0, 0, 0U },
 };
-
 static const KenRange pat0_ranges[] = {
-    { 0x0030, 0x0039 }, /* '0'-'9' */
+    { 0x0030U, 0x0039U },
 };
-
 static const KenProgram pat0 = {
-    .insts            = pat0_insts,
-    .inst_count       = 5,
-    .ranges           = pat0_ranges,
-    .range_count      = 1,
-    .group_names      = NULL,
-    .group_name_count = 0,
-    .name_bytes       = NULL,
-    .name_bytes_len   = 0,
-    .capture_count    = 1,
+    .insts = pat0_insts,
+    .inst_count = 5U,
+    .ranges = pat0_ranges,
+    .range_count = 1U,
+    .group_names = NULL,
+    .group_name_count = 0U,
+    .name_bytes = NULL,
+    .name_bytes_len = 0U,
+    .capture_count = 1,
 };
 ```
 
 - 静的埋め込みの `KenProgram` はプログラム終了まで有効であり、実行時の確保・解放を必要としない。
 - 動的にコンパイルした `Program` と静的埋め込みの `KenProgram` は、同じ命令列であればすべての検索操作で同一の結果および同一の予算消費を返さなければならない。
 - `ken::write_c_static(prog, ident, out)` は、次の契約に従って決定的な C23 ソースを出力する。
-  - **出力する識別子**：記述子は `static const KenProgram <ident>`、補助配列は `<ident>_insts`・`<ident>_ranges`・`<ident>_group_names`・`<ident>_name_bytes` とする。同一翻訳単位内での `<ident>` および補助配列名の衝突回避は呼び出し側の責任とする。
-  - **識別子の制約**：`ident` は空でない ASCII 文字列とし、先頭は ASCII 英字（`a-z`・`A-Z`）、2 文字目以降は ASCII 英数字または `_` のみとする。C の予約識別子を避けるため `_` 始まりおよび連続アンダースコア `__` を禁止し、C23 のキーワードも禁止する。
-  - **空の表の扱い**：C23 は長さ 0 の配列を認めないため、要素数 0 の表（`ranges`・`group_names`・`name_bytes`）は配列定義を出力せず、`KenProgram` 構造体のポインタに `NULL`、件数に `0` を設定する。
+  - **出力する識別子**：記述子は `static const KenProgram <ident>`、補助配列は `<ident>_insts`・`<ident>_ranges`・`<ident>_group_names`・`<ident>_name_bytes` とする。同一翻訳単位内の他の識別子（`ken.h`・`<stddef.h>`・`<stdint.h>` が宣言する型・関数・定数・マクロを含む）との衝突回避は呼び出し側の責任とする。
+  - **識別子の制約**：`ident` は空でない ASCII 文字列とし、先頭は ASCII 英字（`a-z`・`A-Z`）、2 文字目以降は ASCII 英数字または `_` のみとする。C23 のファイルスコープ予約識別子を避けるため先頭 `_` を禁止し、補助配列名 `<ident>_insts` 等で `__` を含む名前が生成されるのを防ぐため末尾 `_` および途中の連続アンダースコア `__` も禁止する。また、C23 のキーワードも禁止する。
+  - **空の表の扱い**：C23 は長さ 0 の配列を認めないため、要素数 0 の表（`ranges`・`group_names`・`name_bytes`）は配列定義を出力せず、`KenProgram` 構造体のポインタに `NULL`、件数に `0U` を設定する。
   - **決定性**：同じ `ProgramRef` と `ident` に対する出力は、実行環境・ビルド設定に依存せず常にバイト単位で一致する。

@@ -52,7 +52,7 @@
 - `captures` または `Cursor::next` に渡した `out_caps` の長さが `prog.capture_count` 未満である場合
 - `Workspace` が初期化した命令数より大きい `ProgramRef` を検索関数へ渡した場合
 - `with_captures == false` で初期化した `Workspace`、またはスロット数が不足する `Workspace` でキャプチャ付き検索を実行した場合
-- `write_c_static` に不正な C 識別子（空文字列、ASCII 英字以外で始まる文字列、ASCII 英数字・`_` 以外の文字を含む文字列、連続アンダースコア `__` を含む文字列、または C23 キーワード）を渡した場合
+- `write_c_static` に `[prog.c-static]` の識別子の制約を満たさない `ident` を渡した場合
 
 ### 2.1 主要型
 
@@ -123,12 +123,16 @@ impl KenError {
         byte_offset: Option<usize>,
         message: &'static core::ffi::CStr,
     ) -> Self;
+    pub const fn with_offset(self, byte_offset: Option<usize>) -> Self;
     pub const fn rule_id(&self) -> &'static str;
     pub const fn message(&self) -> &'static str;
     pub const fn rule_id_cstr(&self) -> &'static core::ffi::CStr;
     pub const fn message_cstr(&self) -> &'static core::ffi::CStr;
 }
 ```
+
+- `KenError::new` は、`rule_id` または `message` が有効な UTF-8 でない場合に panic する（`const` 文脈ではコンパイルエラーになる）。
+- Ken が返す `KenError` の `rule_id` は静的 ASCII の規則 ID、`message` は静的英語文字列である（§3.1 の `KenError` と同一）。
 
 ### 2.2 アロケータと不変 `ProgramRef`
 

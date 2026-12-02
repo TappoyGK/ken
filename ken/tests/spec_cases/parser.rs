@@ -4,7 +4,23 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::{ExpectedRow, SpecCase};
+#[allow(dead_code)]
+pub(crate) struct ExpectedRow {
+    pub(crate) op: String,
+    pub(crate) limits_spec: String,
+    pub(crate) result: String,
+    pub(crate) value: String,
+}
+
+#[allow(dead_code)]
+pub(crate) struct SpecCase {
+    pub(crate) id: String,
+    pub(crate) main_rule: String,
+    pub(crate) expected_rule: Option<String>,
+    pub(crate) pattern: Option<Vec<u8>>,
+    pub(crate) input: Option<Vec<u8>>,
+    pub(crate) rows: Vec<ExpectedRow>,
+}
 
 pub(crate) fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -13,6 +29,7 @@ pub(crate) fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+#[allow(dead_code)]
 pub(crate) fn collect_spec_rules() -> HashSet<String> {
     let mut rules = HashSet::new();
     let text = fs::read_to_string(repo_root().join("docs/spec.md")).expect("read spec.md");

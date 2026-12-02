@@ -77,52 +77,72 @@ const C23_KEYWORDS: &[&str] = &[
 fn validate_c_ident(ident: &str) -> Result<(), KenError> {
     let bytes = ident.as_bytes();
     if bytes.is_empty() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"C identifier must not be empty",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"C identifier must not be empty",
+            )
+        });
     }
     if !bytes[0].is_ascii_alphabetic() {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"C identifier must start with an ASCII letter",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"C identifier must start with an ASCII letter",
+            )
+        });
     }
     let mut prev_underscore = false;
     for &b in &bytes[1..] {
         if !(b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(KenError::new(
-                ErrorKind::InvalidArgument,
-                c"api.validation",
-                None,
-                c"C identifier contains invalid character",
-            ));
-        }
-        if b == b'_' {
-            if prev_underscore {
-                return Err(KenError::new(
+            return Err(const {
+                KenError::new(
                     ErrorKind::InvalidArgument,
                     c"api.validation",
                     None,
-                    c"C identifier must not contain double underscore",
-                ));
+                    c"C identifier contains invalid character",
+                )
+            });
+        }
+        if b == b'_' {
+            if prev_underscore {
+                return Err(const {
+                    KenError::new(
+                        ErrorKind::InvalidArgument,
+                        c"api.validation",
+                        None,
+                        c"C identifier must not contain double underscore",
+                    )
+                });
             }
             prev_underscore = true;
         } else {
             prev_underscore = false;
         }
     }
+    if bytes[bytes.len() - 1] == b'_' {
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"C identifier must not end with underscore",
+            )
+        });
+    }
     if C23_KEYWORDS.contains(&ident) {
-        return Err(KenError::new(
-            ErrorKind::InvalidArgument,
-            c"api.validation",
-            None,
-            c"C identifier must not be a C23 keyword",
-        ));
+        return Err(const {
+            KenError::new(
+                ErrorKind::InvalidArgument,
+                c"api.validation",
+                None,
+                c"C identifier must not be a C23 keyword",
+            )
+        });
     }
     Ok(())
 }
@@ -292,7 +312,7 @@ mod tests {
     fn invalid_inputs_write_nothing() {
         let prog = minimal_prog();
         for bad_ident in [
-            "", "_foo", "__foo", "1abc", "a__b", "a-b", "static", "nullptr",
+            "", "_foo", "__foo", "1abc", "a__b", "a_", "a-b", "static", "nullptr",
         ] {
             let mut out = FixedBuf::<256>::new();
             let err = write_c_static(prog, bad_ident, &mut out).unwrap_err();
