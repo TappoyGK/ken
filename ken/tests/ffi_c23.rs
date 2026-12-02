@@ -239,11 +239,17 @@ int main(void) {
 fn c23_ffi_link_and_run() {
     let root = repo_root();
     // 純粋 no_std の staticlib (libken.a) を最終成果物クレート ken-ffi から生成してリンク検証する
-    let status = Command::new("cargo")
+    let is_release = !cfg!(debug_assertions);
+    let mut build_cmd = Command::new("cargo");
+    build_cmd
         .arg("build")
         .arg("--locked")
         .arg("-p")
-        .arg("ken-ffi")
+        .arg("ken-ffi");
+    if is_release {
+        build_cmd.arg("--release");
+    }
+    let status = build_cmd
         .current_dir(&root)
         .status()
         .expect("run cargo build --locked -p ken-ffi");
@@ -257,7 +263,11 @@ fn c23_ffi_link_and_run() {
     let bin_path = tmp_dir.join("test_ken");
     fs::write(&c_path, C23_TEST_SRC).expect("write C23 test source");
 
-    let lib_path = root.join("target/debug/libken.a");
+    let lib_path = if is_release {
+        root.join("target/release/libken.a")
+    } else {
+        root.join("target/debug/libken.a")
+    };
     let inc_path = root.join("ffi/include");
 
     let cc_status = Command::new("clang")

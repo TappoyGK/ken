@@ -15,6 +15,8 @@
 |---|---|
 | [開発への参加](../CONTRIBUTING.md) | イシューの書き方と更新ルール（正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
 | [PR の作業手順](pr.md) | 作業 PR・スタック・レビュー対応の手順（正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
+| [リリース手順](releasing.md) | リリースブランチ、ブランチ保護、CI の実行条件、成果物取得、タグと公開の手順 |
+| [変更履歴](changelog.md) | バージョンごとの利用者向け変更一覧 |
 | [仕様の執筆・レビュー基準](spec-writing.md) | 正本の配置・規則 ID・処理量規定の書き方（共通正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
 | [ソースの開発規約](development.md) | 配置・命名、コメント、診断、テスト、整形・リント規約（共通正本：[TappoyGK/suzrin](https://github.com/TappoyGK/suzrin)） |
 
