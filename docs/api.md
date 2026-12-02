@@ -52,6 +52,7 @@
 - `captures` または `Cursor::next` に渡した `out_caps` の長さが `prog.capture_count` 未満である場合
 - `Workspace` が初期化した命令数より大きい `ProgramRef` を検索関数へ渡した場合
 - `with_captures == false` で初期化した `Workspace`、またはスロット数が不足する `Workspace` でキャプチャ付き検索を実行した場合
+- `write_c_static` に `[prog.c-static]` の識別子の制約を満たさない `ident` を渡した場合
 
 ### 2.1 主要型
 
@@ -111,20 +112,27 @@ pub enum ErrorKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KenError {
     pub kind: ErrorKind,
-    pub rule_id: &'static str,
     pub byte_offset: Option<usize>,
-    pub message: &'static str,
+    /* rule_id・message は非公開の静的 NUL 終端 UTF-8 文字列 */
 }
 
 impl KenError {
     pub const fn new(
         kind: ErrorKind,
-        rule_id: &'static str,
+        rule_id: &'static core::ffi::CStr,
         byte_offset: Option<usize>,
-        message: &'static str,
+        message: &'static core::ffi::CStr,
     ) -> Self;
+    pub const fn with_offset(self, byte_offset: Option<usize>) -> Self;
+    pub const fn rule_id(&self) -> &'static str;
+    pub const fn message(&self) -> &'static str;
+    pub const fn rule_id_cstr(&self) -> &'static core::ffi::CStr;
+    pub const fn message_cstr(&self) -> &'static core::ffi::CStr;
 }
 ```
+
+- `KenError::new` は、`rule_id` または `message` が有効な UTF-8 でない場合に panic する（`const` 文脈ではコンパイルエラーになる）。
+- Ken が返す `KenError` の `rule_id` は静的 ASCII の規則 ID、`message` は静的英語文字列である（§3.1 の `KenError` と同一）。
 
 ### 2.2 アロケータと不変 `ProgramRef`
 
@@ -210,9 +218,25 @@ impl<'a> Cursor<'a> {
     pub const fn new(prog: ProgramRef<'a>, input: &'a str) -> Self;
     pub fn next(&mut self, ws: &mut Workspace, budget: &mut Budget, out_caps: &mut [Capture]) -> Result<bool, KenError>;
 }
+
+/// `write_c_static` の失敗要因
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteCStaticError {
+    /// 出力前の入力検証失敗（不正な `ProgramRef` または不正な C 識別子）
+    InvalidInput(KenError),
+    /// 出力先 `core::fmt::Write` への書き込み失敗（部分出力が残り得る）
+    Fmt(core::fmt::Error),
+}
+
+pub fn write_c_static<W: core::fmt::Write + ?Sized>(
+    prog: ProgramRef<'_>,
+    ident: &str,
+    out: &mut W,
+) -> Result<(), WriteCStaticError>;
 ```
 
-反復検索は `Cursor::new` と `Cursor::next` で提供し、`[match.iter-next]` に従う。
+- 反復検索は `Cursor::new` と `Cursor::next` で提供し、`[match.iter-next]` に従う。
+- `write_c_static` は `[prog.c-static]` に従い、出力前に `validate_program` および `ident` 検証を完了する。入力検証に失敗した場合は出力先へ 1 バイトも書き込まず `WriteCStaticError::InvalidInput` を返す。書き込み途中で出力先が失敗した場合は `WriteCStaticError::Fmt` を返し、出力先に部分出力が残り得る。
 
 ---
 

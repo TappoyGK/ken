@@ -2,6 +2,7 @@
 //!
 //! 仕様の正本は `docs/spec.md`、`docs/program-format.md`、`docs/api.md` を参照する。
 
+use core::ffi::CStr;
 use core::ptr::NonNull;
 
 /// 命令コード: 単一 Unicode スカラー値照合（`[prog.inst]`）。
@@ -103,12 +104,14 @@ impl Budget {
     #[inline]
     pub(crate) fn consume(&mut self, units: u64) -> Result<(), KenError> {
         if self.remaining < units {
-            return Err(KenError::new(
-                ErrorKind::BudgetExceeded,
-                "budget.model",
-                None,
-                "execution budget exceeded",
-            ));
+            return Err(const {
+                KenError::new(
+                    ErrorKind::BudgetExceeded,
+                    c"budget.model",
+                    None,
+                    c"execution budget exceeded",
+                )
+            });
         }
         self.remaining -= units;
         Ok(())
@@ -164,25 +167,62 @@ pub enum ErrorKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KenError {
     pub kind: ErrorKind,
-    pub rule_id: &'static str,
+    rule_id: &'static CStr,
     pub byte_offset: Option<usize>,
-    pub message: &'static str,
+    message: &'static CStr,
 }
 
 impl KenError {
     /// 診断エラーを構築する。
+    ///
+    /// `rule_id` および `message` は有効な UTF-8 かつ NUL 終端済みの静的文字列でなければならない。
     pub const fn new(
         kind: ErrorKind,
-        rule_id: &'static str,
+        rule_id: &'static CStr,
         byte_offset: Option<usize>,
-        message: &'static str,
+        message: &'static CStr,
     ) -> Self {
+        assert!(rule_id.to_str().is_ok(), "rule_id must be valid UTF-8");
+        assert!(message.to_str().is_ok(), "message must be valid UTF-8");
         Self {
             kind,
             rule_id,
             byte_offset,
             message,
         }
+    }
+
+    /// バイトオフセットを差し替えた診断エラーを返す。
+    #[inline]
+    pub const fn with_offset(mut self, byte_offset: Option<usize>) -> Self {
+        self.byte_offset = byte_offset;
+        self
+    }
+
+    /// 仕様規則 ID を UTF-8 文字列として返す。
+    #[inline]
+    pub const fn rule_id(&self) -> &'static str {
+        // SAFETY: `KenError::new` で有効な UTF-8 であることを検証済み。
+        unsafe { core::str::from_utf8_unchecked(self.rule_id.to_bytes()) }
+    }
+
+    /// 診断メッセージを UTF-8 文字列として返す。
+    #[inline]
+    pub const fn message(&self) -> &'static str {
+        // SAFETY: `KenError::new` で有効な UTF-8 であることを検証済み。
+        unsafe { core::str::from_utf8_unchecked(self.message.to_bytes()) }
+    }
+
+    /// 仕様規則 ID を NUL 終端の静的文字列として返す。
+    #[inline]
+    pub const fn rule_id_cstr(&self) -> &'static CStr {
+        self.rule_id
+    }
+
+    /// 診断メッセージを NUL 終端の静的文字列として返す。
+    #[inline]
+    pub const fn message_cstr(&self) -> &'static CStr {
+        self.message
     }
 }
 

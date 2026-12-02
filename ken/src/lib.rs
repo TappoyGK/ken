@@ -5,6 +5,7 @@
 #![no_std]
 
 mod alloc_util;
+mod c_static;
 mod compile;
 #[doc(hidden)]
 pub mod ffi;
@@ -13,6 +14,7 @@ mod search;
 mod types;
 mod utf8;
 
+pub use c_static::{WriteCStaticError, write_c_static};
 pub use compile::compile_into;
 pub use program::{group_index, validate_program};
 pub use search::{Cursor, Workspace, captures, find, full_match, is_match};

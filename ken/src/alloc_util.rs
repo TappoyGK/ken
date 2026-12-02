@@ -115,33 +115,39 @@ impl<T: Copy> RawVec<T> {
         let new_cap = if self.cap == 0 {
             8usize
         } else {
-            self.cap.checked_mul(2).ok_or_else(|| {
+            self.cap.checked_mul(2).ok_or(
+                const {
+                    KenError::new(
+                        ErrorKind::OutOfMemory,
+                        c"api.allocator",
+                        None,
+                        c"vector capacity overflow",
+                    )
+                },
+            )?
+        };
+        let new_bytes = new_cap.checked_mul(elem_size).ok_or(
+            const {
                 KenError::new(
                     ErrorKind::OutOfMemory,
-                    "api.allocator",
+                    c"api.allocator",
                     None,
-                    "vector capacity overflow",
+                    c"allocation size overflow",
                 )
-            })?
-        };
-        let new_bytes = new_cap.checked_mul(elem_size).ok_or_else(|| {
-            KenError::new(
-                ErrorKind::OutOfMemory,
-                "api.allocator",
-                None,
-                "allocation size overflow",
-            )
-        })?;
+            },
+        )?;
         let align = align_of::<T>();
         let raw = alloc.alloc(new_bytes, align);
-        let new_ptr = NonNull::new(raw.cast::<T>()).ok_or_else(|| {
-            KenError::new(
-                ErrorKind::OutOfMemory,
-                "api.allocator",
-                None,
-                "allocator returned null",
-            )
-        })?;
+        let new_ptr = NonNull::new(raw.cast::<T>()).ok_or(
+            const {
+                KenError::new(
+                    ErrorKind::OutOfMemory,
+                    c"api.allocator",
+                    None,
+                    c"allocator returned null",
+                )
+            },
+        )?;
         if self.len > 0 {
             // SAFETY: 旧領域と新領域は独立で、どちらも `self.len` 要素分有効。
             unsafe {

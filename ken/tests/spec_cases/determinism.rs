@@ -28,7 +28,7 @@ fn format_err(err: KenError) -> (String, String, String) {
         Some(off) => off.to_string(),
         None => "none".to_string(),
     };
-    (kind.to_string(), err.rule_id.to_string(), offset)
+    (kind.to_string(), err.rule_id().to_string(), offset)
 }
 
 fn snapshot_row(case: &SpecCase, row: &ExpectedRow) -> String {
