@@ -59,14 +59,14 @@ gh pr create --base main --head release/vVERSION --draft \
 | 作業 PR → `release/*` | `checks`・`determinism-linux`・`determinism-platforms` | 書式・Clippy・`rustdoc`・debug / release テスト・release ビルドと成果物確認・Debug / Release 決定性比較・macOS / Linux 決定性比較 |
 | `release/*` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上 |
 | リリース PR → `main` | `checks`・`determinism-linux`・`determinism-platforms` | 同上。`main` の保護で `checks` と `determinism-platforms` の成功を必須にする |
-| `main` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上。検証した成果物のアーカイブ（`ken-macos-arm64.tar.gz`）を Actions に保存する（説明文だけの変更では検査と成果物の保存を省く） |
+| `main` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上。検証した成果物のアーカイブ（`ken-macos-arm64.tar.gz`）を Actions に保存する（下の条件で検査を省く場合は保存しない） |
 | 手動実行 | `checks`・`determinism-linux`・`determinism-platforms` | 同上。変更の分類による省略をしない（成果物の保存は行わない） |
 
-`changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、説明文だけの変更では、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、Markdown のみの変更でも検査を省略しない。変更ファイルによる検査省略の条件は [判定スクリプト](../scripts/ci-changes.py) を参照する。
+`changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、仕様書（`docs/spec.md`・`docs/program-format.md`・`docs/api.md`）と仕様例集（`docs/spec-cases.md`・`docs/spec-cases/`）以外の `.md` だけの変更では、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、この省略を行わない。判定の実装は [判定スクリプト](../scripts/ci-changes.py) を参照する。
 
 ## 4. `main` の再検査と成果物の取得
 
-マージによる `main` への push で、CI（`checks`・`determinism-linux`・`determinism-platforms`）が再実行される。失敗した場合は公開を止め、修正を別の PR で行う。マージ済みのコミットが CI の失敗によって自動で取り消されることはない。なお、差分が説明文の `.md` のみの `main` への push では検査と成果物の保存を省く。
+マージによる `main` への push で、CI（`checks`・`determinism-linux`・`determinism-platforms`）が再実行される。失敗した場合は公開を止め、修正を別の PR で行う。マージ済みのコミットが CI の失敗によって自動で取り消されることはない。[CI の実行条件](#ci-の実行条件) で検査を省いた `main` のコミットには成果物がないので、公開の対象にできない。
 
 公開対象のコミットと一致する、成功した `main` の CI 実行を選ぶ。Actions の成果物 `ken-macos-arm64-COMMIT` をダウンロードし、中の `ken-macos-arm64.tar.gz` を展開する。
 
@@ -84,7 +84,7 @@ shasum -a 256 -c SHA256SUMS
 cat COMMIT
 ```
 
-成果物の保存期間は 30 日とする。期限切れなどで再生成する場合は、対象コミットの `main` への push の CI 実行を、Actions の Re-run で再実行する。
+成果物の保存期間は 30 日とする。成果物は 30 日以内に取得する。期限を過ぎた成果物は作り直せない。
 
 ## 5. タグと公開
 
