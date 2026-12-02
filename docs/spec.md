@@ -331,12 +331,12 @@ Digits     ::= [0-9]+
 
 #### C23 静的埋め込み出力（`write_c_static`）
 
-**処理量の上限を定める。** `ProgramRef` の命令数を `m`、文字集合レンジ総数を `r`、名前付きキャプチャ表の件数を `g`、名前バイト列の総長を `b`、CLASS 命令 1 個が参照するレンジ数の最大を `k` とする（`compile_into` が生成した場合は `[limit.compile]` で制限される。それ以外は、呼び出し側が渡す配列の長さとする）。
+**処理量の上限を定める。** `ProgramRef` の命令数を `m`、文字集合レンジ総数を `r`、名前付きキャプチャ表の件数を `g`、名前バイト列の総長を `b`、CLASS 命令 1 個が参照するレンジ数の最大を `k`、名前 1 個の最大バイト長を `l` とする（`compile_into` が生成した場合は `[limit.compile]` で制限される。それ以外は、呼び出し側が渡す配列の長さとする）。
 
 | 項目 | 規定 |
 |---|---|
 | 対象・条件 | `ProgramRef` に対する入力検証（`validate_program` および識別子検証）と C23 `static const` ソース出力 |
-| 内部の計算量 | 最悪時 O(m × k + r + g + b + 1)。`compile_into` が生成した `ProgramRef` では CLASS の区間が重ならないため O(m + r + g + b + 1)。動的確保なし（O(1) 作業領域） |
+| 内部の計算量 | 最悪時 O(m × k + r + g × l + b + 1)。`compile_into` が生成した `ProgramRef` では CLASS の区間と名前のバイト列が重ならないため O(m + r + g + b + 1)。動的確保なし（O(1) 作業領域） |
 | 外部処理 | 出力先 `core::fmt::Write` の書き込みメソッドを O(m + r + g + b + 1) 回呼ぶ。同期・待機なし |
 | 利用者の制御 | 渡す `ProgramRef` の規模、および `compile_into` 使用時は `[limit.compile]` で制限する |
 
