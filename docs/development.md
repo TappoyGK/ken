@@ -33,7 +33,9 @@ cargo fmt --all -- --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --locked --no-deps
 cargo test --workspace --locked
+cargo test --workspace --locked --release
 cargo build --workspace --release --locked
+sh scripts/check-determinism.sh
 git diff --check
 ```
 

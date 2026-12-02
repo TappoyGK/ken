@@ -14,10 +14,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-  CC: clang
-
 jobs:
   changes:
     name: classify changes
@@ -47,6 +43,11 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.required != 'false')
     runs-on: macos-26
     timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      CC: clang
+    outputs:
+      determinism: ${{ steps.determinism.outputs.digest }}
     steps:
       - name: Require successful change classification
         if: needs.changes.result != 'success'
@@ -74,6 +75,10 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --locked --no-deps
+
+      - name: Compare Debug and Release results
+        id: determinism
+        run: sh scripts/check-determinism.sh
 
       - name: Run tests (debug and release)
         run: |
@@ -104,3 +109,48 @@ jobs:
           path: ken-macos-arm64.tar.gz
           if-no-files-found: error
           retention-days: 30
+
+  determinism-linux:
+    name: determinism (Linux)
+    needs: changes
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.required != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      determinism: ${{ steps.determinism.outputs.digest }}
+    steps:
+      - name: Require successful change classification
+        if: needs.changes.result != 'success'
+        run: exit 1
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run specification case tests
+        run: cargo test --locked -p ken --test spec_cases
+
+      - name: Compare Debug and Release results
+        id: determinism
+        run: sh scripts/check-determinism.sh
+
+  determinism-platforms:
+    name: determinism (platform comparison)
+    needs: [changes, checks, determinism-linux]
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.required != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Compare macOS and Linux results
+        env:
+          MACOS_DIGEST: ${{ needs.checks.outputs.determinism }}
+          LINUX_DIGEST: ${{ needs.determinism-linux.outputs.determinism }}
+        run: |
+          test -n "$MACOS_DIGEST"
+          test -n "$LINUX_DIGEST"
+          test "$MACOS_DIGEST" = "$LINUX_DIGEST"

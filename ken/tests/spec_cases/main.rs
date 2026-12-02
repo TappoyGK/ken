@@ -1,5 +1,6 @@
 //! `docs/spec-cases.md` および `docs/spec-cases/*.md` の自動検証テスト。
 
+mod determinism;
 mod ffi_runner;
 mod parser;
 mod rust_runner;
