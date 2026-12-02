@@ -189,6 +189,8 @@ pub const KEN_SPLIT_NEXT_FIRST: u8;
 pub const KEN_SPLIT_ALT_FIRST: u8;
 pub const KEN_ASSERT_START: u8;
 pub const KEN_ASSERT_END: u8;
+pub const KEN_ASSERT_LINE_START: u8;
+pub const KEN_ASSERT_LINE_END: u8;
 
 pub fn validate_utf8<'a>(bytes: &'a [u8], budget: &mut Budget) -> Result<&'a str, KenError>;
 pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError>;
