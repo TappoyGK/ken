@@ -231,6 +231,43 @@ int main(void) {
     free(cws_buf);
     ken_compiled_program_destroy(&compiled, &out_alloc);
     assert(out_cnt.dealloc_calls == 2);
+
+    /* 6. C23 固有機能: enum : uint8_t 固定幅・KEN_UTF8_LIT（UTF-8 / 空 / 途中 NUL）・空初期化 {} */
+    static_assert(sizeof(KEN_OP_CHAR) == 1);
+    static_assert(sizeof(KEN_CLASS_NEGATED) == 1);
+    static_assert(sizeof(KEN_SPLIT_ALT_FIRST) == 1);
+    static_assert(sizeof(KEN_ASSERT_END) == 1);
+    static_assert(sizeof(KenStatus) == 4);
+
+    KenUtf8 utf8_jp = KEN_UTF8_LIT(u8"日本語");
+    assert(utf8_jp.len == 9);
+    KenUtf8 utf8_empty = KEN_UTF8_LIT(u8"");
+    assert(utf8_empty.len == 0);
+    KenUtf8 utf8_nul = KEN_UTF8_LIT(u8"a\0b");
+    assert(utf8_nul.len == 3 && utf8_nul.bytes[0] == 'a' && utf8_nul.bytes[1] == 0 && utf8_nul.bytes[2] == 'b');
+
+    KenCompiledProgram nul_compiled = {};
+    KenBudget nul_budget = { .remaining = 100000 };
+    KenError err2 = {};
+    assert(ken_compile(
+        KEN_UTF8_LIT(u8"^a.b$"),
+        ken_compile_limits_default(),
+        &nul_budget,
+        &out_alloc,
+        &scratch_alloc,
+        &nul_compiled,
+        &err2
+    ) == KEN_STATUS_MATCH);
+    size_t nws_size = ken_workspace_size(&nul_compiled.program, false);
+    void *nws_buf = nullptr;
+    assert(posix_memalign(&nws_buf, ws_align < sizeof(void *) ? sizeof(void *) : ws_align, nws_size) == 0);
+    KenWorkspace *nws = nullptr;
+    assert(ken_workspace_init(&nul_compiled.program, false, nws_buf, nws_size, &nws, &err2) == KEN_STATUS_MATCH);
+    assert(ken_full_match(&nul_compiled.program, nws, utf8_nul, &nul_budget, &err2) == KEN_STATUS_MATCH);
+    assert(ken_full_match(&nul_compiled.program, nws, utf8_empty, &nul_budget, &err2) == KEN_STATUS_NO_MATCH);
+    free(nws_buf);
+    ken_compiled_program_destroy(&nul_compiled, &out_alloc);
+    assert(out_cnt.dealloc_calls == 3);
     return 0;
 }
 "#;
@@ -483,6 +520,124 @@ fn c23_ffi_link_and_run() {
 #[test]
 fn c23_ffi_error_cases() {
     run_c23_source("errors", C23_ERROR_CASES_SRC);
+}
+
+fn assert_c23_compile_error(tag: &str, src: &str, expected_diag: &str) {
+    let root = repo_root();
+    let inc_path = root.join("ffi/include");
+    let tmp_dir = std::env::temp_dir().join(format!("ken_c23_neg_{tag}_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).expect("create temp dir");
+
+    let c_path = tmp_dir.join("neg.c");
+    fs::write(&c_path, src).expect("write negative C23 source");
+
+    let output = Command::new("clang")
+        .arg("-std=c23")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg("-Werror")
+        .arg("-fsyntax-only")
+        .arg("-I")
+        .arg(&inc_path)
+        .arg(&c_path)
+        .output()
+        .expect("run clang -fsyntax-only");
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    assert!(
+        !output.status.success(),
+        "expected C23 compile failure for {tag}, but compilation succeeded"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(expected_diag),
+        "expected diagnostic containing `{expected_diag}` for {tag}, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn c23_ffi_nodiscard_compile_error() {
+    let cases: &[(&str, &str)] = &[
+        ("compile_limits_default", "ken_compile_limits_default();"),
+        (
+            "compile",
+            "ken_compile(u, lim, &b, &alloc, &alloc, &cprog, &err);",
+        ),
+        (
+            "utf8_validate",
+            "ken_utf8_validate(u.bytes, u.len, &b, &u, &err);",
+        ),
+        (
+            "utf8_from_valid_unchecked",
+            "ken_utf8_from_valid_unchecked(u.bytes, u.len);",
+        ),
+        ("program_validate", "ken_program_validate(&prog, &err);"),
+        ("workspace_size", "ken_workspace_size(&prog, false);"),
+        ("workspace_align", "ken_workspace_align();"),
+        (
+            "workspace_init",
+            "ken_workspace_init(&prog, false, nullptr, 0, &ws, &err);",
+        ),
+        ("is_match", "ken_is_match(&prog, ws, u, &b, &err);"),
+        ("full_match", "ken_full_match(&prog, ws, u, &b, &err);"),
+        ("find", "ken_find(&prog, ws, u, &b, &sp, &err);"),
+        ("captures", "ken_captures(&prog, ws, u, &b, &cap, 1, &err);"),
+        (
+            "group_index",
+            "ken_group_index(&prog, u.bytes, u.len, &gidx);",
+        ),
+        (
+            "cursor_next",
+            "ken_cursor_next(&cur, ws, &b, &cap, 1, &err);",
+        ),
+    ];
+
+    for (name, call) in cases {
+        let src = format!(
+            r#"#include "ken.h"
+
+void test_fn(void) {{
+    KenUtf8 u = KEN_UTF8_LIT(u8"a");
+    KenCompileLimits lim = {{}};
+    KenBudget b = {{}};
+    KenAllocator alloc = {{}};
+    KenCompiledProgram cprog = {{}};
+    KenProgram prog = {{}};
+    KenError err = {{}};
+    KenWorkspace *ws = nullptr;
+    KenSpan sp = {{}};
+    KenCapture cap = {{}};
+    KenCursor cur = {{}};
+    uint16_t gidx = 0;
+    (void)u; (void)lim; (void)b; (void)alloc; (void)cprog; (void)prog;
+    (void)err; (void)ws; (void)sp; (void)cap; (void)cur; (void)gidx;
+    {call}
+}}
+"#
+        );
+        assert_c23_compile_error(name, &src, "unused-result");
+    }
+}
+
+#[test]
+fn c23_ffi_utf8_lit_rejects_non_literal() {
+    let ptr_src = r#"#include "ken.h"
+
+KenUtf8 test_ptr(const uint8_t *p) {
+    return KEN_UTF8_LIT(p);
+}
+"#;
+    assert_c23_compile_error("utf8_lit_ptr", ptr_src, "error:");
+
+    let arr_src = r#"#include "ken.h"
+
+KenUtf8 test_arr(void) {
+    const unsigned char arr[] = u8"abc";
+    return KEN_UTF8_LIT(arr);
+}
+"#;
+    assert_c23_compile_error("utf8_lit_arr", arr_src, "error:");
 }
 
 #[test]
