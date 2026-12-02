@@ -1,9 +1,10 @@
 //! 不変 `ProgramRef` の整合性検証（`[prog.invariants]`）と名前解決（`[capture.names]`）。
 
 use crate::types::{
-    ErrorKind, KEN_ASSERT_END, KEN_ASSERT_START, KEN_CLASS_NEGATED, KEN_CLASS_POSITIVE, KEN_OP_ANY,
-    KEN_OP_ASSERT, KEN_OP_CHAR, KEN_OP_CLASS, KEN_OP_JUMP, KEN_OP_MATCH, KEN_OP_SAVE, KEN_OP_SPLIT,
-    KEN_SPLIT_ALT_FIRST, KEN_SPLIT_NEXT_FIRST, KenError, ProgramRef,
+    ErrorKind, KEN_ASSERT_END, KEN_ASSERT_LINE_END, KEN_ASSERT_LINE_START, KEN_ASSERT_START,
+    KEN_CLASS_NEGATED, KEN_CLASS_POSITIVE, KEN_OP_ANY, KEN_OP_ASSERT, KEN_OP_CHAR, KEN_OP_CLASS,
+    KEN_OP_JUMP, KEN_OP_MATCH, KEN_OP_SAVE, KEN_OP_SPLIT, KEN_SPLIT_ALT_FIRST,
+    KEN_SPLIT_NEXT_FIRST, KenError, ProgramRef,
 };
 
 #[inline]
@@ -167,7 +168,15 @@ pub fn validate_program(prog: ProgramRef<'_>) -> Result<(), KenError> {
                 }
             }
             KEN_OP_ASSERT => {
-                if !has_next || (inst.flags != KEN_ASSERT_START && inst.flags != KEN_ASSERT_END) {
+                if !has_next
+                    || !matches!(
+                        inst.flags,
+                        KEN_ASSERT_START
+                            | KEN_ASSERT_END
+                            | KEN_ASSERT_LINE_START
+                            | KEN_ASSERT_LINE_END
+                    )
+                {
                     return Err(const {
                         KenError::new(
                             ErrorKind::InvalidArgument,

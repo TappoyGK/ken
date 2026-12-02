@@ -280,8 +280,10 @@ enum : uint8_t {
 };
 
 enum : uint8_t {
-    KEN_ASSERT_START = 0,
-    KEN_ASSERT_END   = 1,
+    KEN_ASSERT_START      = 0,
+    KEN_ASSERT_END        = 1,
+    KEN_ASSERT_LINE_START = 2,
+    KEN_ASSERT_LINE_END   = 3,
 };
 
 typedef enum KenStatus : int32_t {
