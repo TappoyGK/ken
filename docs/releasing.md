@@ -52,21 +52,21 @@ gh pr create --base main --head release/vVERSION --draft \
 
 ### CI の実行条件
 
-Ken ではテスト規模が小さいため、`work` と `release` のようにジョブを分けず、すべての場面で同じ検査ジョブ（`checks`）と決定性比較（`determinism-linux`・`determinism-platforms`）を実行する。
+テストの規模が小さいため、すべての場面で同じジョブ（`checks`・`determinism-linux`・`determinism-platforms`）を実行する。
 
 | 場面 | ジョブ | 内容 |
 |---|---|---|
-| 作業 PR → `release/*` | `checks` | 書式・Clippy・`rustdoc`・debug / release テスト・release ビルドと成果物確認・Debug / Release 決定性比較（加えて Linux との決定性比較） |
-| `release/*` への push | `checks` | 同上 |
-| リリース PR → `main` | `checks` | 同上。`main` の保護で成功を必須にする |
-| `main` への push | `checks` | 同上。検証した成果物のアーカイブ（`ken-macos-arm64.tar.gz`）を Actions に保存する |
-| 手動実行 | `checks` | 同上。変更の分類による省略をしない |
+| 作業 PR → `release/*` | `checks`・`determinism-linux`・`determinism-platforms` | 書式・Clippy・`rustdoc`・debug / release テスト・release ビルドと成果物確認・Debug / Release 決定性比較・macOS / Linux 決定性比較 |
+| `release/*` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上 |
+| リリース PR → `main` | `checks`・`determinism-linux`・`determinism-platforms` | 同上。`main` の保護で `checks` と `determinism-platforms` の成功を必須にする |
+| `main` への push | `checks`・`determinism-linux`・`determinism-platforms` | 同上。検証した成果物のアーカイブ（`ken-macos-arm64.tar.gz`）を Actions に保存する（説明文だけの変更では検査と成果物の保存を省く） |
+| 手動実行 | `checks`・`determinism-linux`・`determinism-platforms` | 同上。変更の分類による省略をしない（成果物の保存は行わない） |
 
-手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、Markdown のみの変更でも検査を省略しない。変更ファイルによる検査省略の条件は [判定スクリプト](../scripts/ci-changes.py) を参照する。
+`changes` ジョブが変更を分類し（`scripts/test-ci-changes.py` で判定を検証した上で `scripts/ci-changes.py` を実行）、説明文だけの変更では、これらのジョブ（および `main` への push での成果物の保存）を省く。手動実行・新規ブランチ作成・比較元のコミットを取得できない push では、Markdown のみの変更でも検査を省略しない。変更ファイルによる検査省略の条件は [判定スクリプト](../scripts/ci-changes.py) を参照する。
 
 ## 4. `main` の再検査と成果物の取得
 
-マージによる `main` への push で、CI（`checks`・`determinism-linux`・`determinism-platforms`）が再実行される。失敗した場合は公開を止め、修正を別の PR で行う。マージ済みのコミットが CI の失敗によって自動で取り消されることはない。
+マージによる `main` への push で、CI（`checks`・`determinism-linux`・`determinism-platforms`）が再実行される。失敗した場合は公開を止め、修正を別の PR で行う。マージ済みのコミットが CI の失敗によって自動で取り消されることはない。なお、差分が説明文の `.md` のみの `main` への push では検査と成果物の保存を省く。
 
 公開対象のコミットと一致する、成功した `main` の CI 実行を選ぶ。Actions の成果物 `ken-macos-arm64-COMMIT` をダウンロードし、中の `ken-macos-arm64.tar.gz` を展開する。
 
@@ -84,7 +84,7 @@ shasum -a 256 -c SHA256SUMS
 cat COMMIT
 ```
 
-成果物の保存期間は 30 日とする。期限切れなどで再生成する場合は、対象コミットで CI を再実行する。
+成果物の保存期間は 30 日とする。期限切れなどで再生成する場合は、対象コミットの `main` への push の CI 実行を、Actions の Re-run で再実行する。
 
 ## 5. タグと公開
 

@@ -36,6 +36,7 @@ cargo test --workspace --locked
 cargo test --workspace --locked --release
 cargo build --workspace --release --locked
 sh scripts/check-determinism.sh
+python3 scripts/test-ci-changes.py
 git diff --check
 ```
 
