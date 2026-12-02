@@ -395,8 +395,11 @@ fn deep_save_and_split_epsilon_chains_do_not_overflow_eps_stack() {
 fn workspace_reuse_after_budget_exceeded_remains_consistent() {
     let mut out_alloc = FailAtAlloc::new(None);
     let mut scratch_alloc = FailAtAlloc::new(None);
+
+    // パターン "a" で予算 0..=8 の途中打ち切り後に同じ Workspace で captures("a") を呼び、
+    // 新しい Workspace と一致・キャプチャ・予算残量が完全一致することを検証する。
     let compiled = compile_into(
-        "(a+)(b)?",
+        "a",
         CompileLimits::default(),
         &mut Budget::new(100_000),
         &mut out_alloc,
@@ -404,21 +407,46 @@ fn workspace_reuse_after_budget_exceeded_remains_consistent() {
     )
     .expect("compile");
     let prog = compiled.as_ref();
-    let mut ws_buf = alloc_ws_buf(prog, true);
-    let ws = Workspace::from_buf(prog, true, &mut ws_buf).expect("ws init");
 
-    // 予算 0 で途中打ち切りした後も、同じ Workspace で次の検索が正しく動くこと
-    let err = is_match(prog, ws, "aab", &mut Budget::new(0)).expect_err("must exceed budget");
-    assert_eq!(err.kind, ErrorKind::BudgetExceeded);
+    let mut fresh_buf = alloc_ws_buf(prog, true);
+    let fresh_ws = Workspace::from_buf(prog, true, &mut fresh_buf).expect("fresh ws init");
+    let mut fresh_budget = Budget::new(1_000_000);
+    let mut fresh_caps = [Capture::none(); 1];
+    let fresh_ok = captures(prog, fresh_ws, "a", &mut fresh_budget, &mut fresh_caps)
+        .expect("fresh captures must succeed");
+    assert!(fresh_ok);
+    assert!(fresh_caps[0].participated);
+    assert_eq!((fresh_caps[0].span.begin, fresh_caps[0].span.end), (0, 1));
 
-    let err2 =
-        is_match(prog, ws, "aab", &mut Budget::new(0)).expect_err("must exceed budget again");
-    assert_eq!(err2.kind, ErrorKind::BudgetExceeded);
+    for fail_budget in 0..=8u64 {
+        let mut ws_buf = alloc_ws_buf(prog, true);
+        let ws = Workspace::from_buf(prog, true, &mut ws_buf).expect("ws init");
+        let mut caps = [Capture::none(); 1];
+        let err = captures(prog, ws, "a", &mut Budget::new(fail_budget), &mut caps)
+            .expect_err("must exceed budget");
+        assert_eq!(
+            err.kind,
+            ErrorKind::BudgetExceeded,
+            "fail_budget={fail_budget}"
+        );
 
-    let sp = find(prog, ws, "aab", &mut Budget::new(100_000))
-        .expect("reuse after budget exceeded must succeed")
-        .expect("must match");
-    assert_eq!((sp.begin, sp.end), (0, 3));
+        let mut reuse_budget = Budget::new(1_000_000);
+        let mut reuse_caps = [Capture::none(); 1];
+        let reuse_ok = captures(prog, ws, "a", &mut reuse_budget, &mut reuse_caps)
+            .expect("reuse after budget exceeded must succeed");
+        assert_eq!(
+            reuse_ok, fresh_ok,
+            "match mismatch at fail_budget={fail_budget}"
+        );
+        assert_eq!(
+            reuse_caps, fresh_caps,
+            "caps mismatch at fail_budget={fail_budget}"
+        );
+        assert_eq!(
+            reuse_budget.remaining, fresh_budget.remaining,
+            "budget mismatch at fail_budget={fail_budget}"
+        );
+    }
 
     unsafe { compiled.destroy(&mut out_alloc) };
 }
