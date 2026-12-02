@@ -1,4 +1,4 @@
-//! C23 FFI（`include/ken.h` と `libken.a`）のリンクおよび動作検証テスト。
+//! C23 FFI（`ffi/include/ken.h` と `libken.a`）のリンクおよび動作検証テスト。
 
 use std::fs;
 use std::path::PathBuf;
