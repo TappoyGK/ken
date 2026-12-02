@@ -333,8 +333,8 @@ typedef struct KenCompileLimits {
 } KenCompileLimits;
 
 /* Rin の RinAllocator と同じ契約：
- * - alloc != NULL 必須。成功時は align 整列・size バイト以上の有効領域を返す。
- * - dealloc == NULL の場合は個別解放を省略する（arena 用途）。
+ * - alloc != nullptr 必須。成功時は align 整列・size バイト以上の有効領域を返す。
+ * - dealloc == nullptr の場合は個別解放を省略する（arena 用途）。
  * - size == 0 の要求では alloc / dealloc のいずれも呼び出さない。
  */
 typedef struct KenAllocator {
@@ -412,7 +412,7 @@ void ken_compiled_program_destroy(
 );
 ```
 
-**[capi.search]** 検索器は次の関数およびリテラル構築マクロを提供する。`out_err` は `NULL`（`nullptr`）を許容する（`nullptr` でない場合、エラー時に診断を書き込む）。`KEN_UTF8_LIT(s)` は C23 の UTF-8 文字列リテラル（`u8"..."` または ASCII 文字列リテラル）を NUL 終端を除外した `KenUtf8` として構築するマクロであり、`u8"" s` との連結により文字列リテラル以外の引数（ポインタ変数等）をコンパイル時に拒否する。空リテラル（`u8""`）および途中に NUL を含むリテラル（`u8"a\0b"`）でも正しいバイト長を返す。
+**[capi.search]** 検索器は次の関数およびリテラル構築マクロを提供する。`out_err` は `nullptr` を許容する（`nullptr` でない場合、エラー時に診断を書き込む）。`KEN_UTF8_LIT(s)` は C23 専用のマクロであり、`u8` 接頭辞付き、または接頭辞なしの文字列リテラルを NUL 終端を除外した `KenUtf8` として構築する（`u8"" s` との連結により文字列リテラル以外の引数や `u"..."`・`L"..."` 等をコンパイル時に拒否する）。空リテラル（`u8""`）および途中に NUL を含むリテラル（`u8"a\0b"`）でも正しいバイト長を返す。
 
 ```c
 /* UTF-8 入力の構築（[api.utf8-entries]） */
@@ -440,9 +440,9 @@ void ken_compiled_program_destroy(
 /* Workspace のサイズ計算と呼び出し側バッファでの初期化（[api.workspace-no-alloc]）
  * ken_workspace_size は次のいずれかに該当する場合に 0 を返す
  * （[prog.invariants] の詳細な整合性検証は ken_workspace_init が行う）：
- * - prog == NULL
+ * - prog == nullptr
  * - inst_count == 0 または capture_count == 0
- * - 件数が 0 でないのに配列ポインタが NULL
+ * - 件数が 0 でないのに配列ポインタが nullptr
  * - 必要サイズが size_t を超える場合
  */
 [[nodiscard]] size_t ken_workspace_size(const KenProgram *prog, bool with_captures);
@@ -521,7 +521,7 @@ void ken_cursor_init(
 ### 3.3 C 側の引数検査
 
 **[capi.validation]** C23 FFI における次の引数・組み合わせ違反に対しては、`KEN_STATUS_INVALID_ARGUMENT`（規則 ID `capi.validation`）を返す。
-- 必須ポインタ引数が `NULL` の場合
+- 必須ポインタ引数が `nullptr` の場合
 - `buf_len` が `ken_workspace_size` 未満の場合、`buf` が `ken_workspace_align()` に整列していない場合、または `Workspace` の必要サイズが `size_t` を超える場合
 - `cap_len < prog->capture_count` の場合
 - `with_captures == false` で初期化した `Workspace`（またはスロット数が不足する `Workspace`）を `ken_captures` やキャプチャ付き `ken_cursor_next` へ渡した場合

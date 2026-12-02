@@ -84,8 +84,8 @@ typedef struct KenCompileLimits {
 } KenCompileLimits;
 
 /* Rin の RinAllocator と同じ契約：
- * - alloc != NULL 必須。成功時は align 整列・size バイト以上の有効領域を返す。
- * - dealloc == NULL の場合は個別解放を省略する（arena 用途）。
+ * - alloc != nullptr 必須。成功時は align 整列・size バイト以上の有効領域を返す。
+ * - dealloc == nullptr の場合は個別解放を省略する（arena 用途）。
  * - size == 0 の要求では alloc / dealloc のいずれも呼び出さない。
  */
 typedef struct KenAllocator {
